@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Users, Search, Filter, Eye, CheckCircle, XCircle, UserCog,
-  Building2, Layers, Table, X, Loader2
+  Building2, Layers, Table, X, Loader2, UserCheck, ShieldCheck, User
 } from "lucide-react";
 import { PageLayout } from "../../components/PageLayout";
 import { ADMIN_URL } from "../../services/api";
@@ -210,22 +210,31 @@ const AdminSystemUsers = () => {
             <div className="space-y-6">
 
                       {/* Top Summary Stats */}
-                      <div className="grid grid-cols-2 xl:grid-cols-4 gap-5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                         {[
-                          { label: "Total System Users", value: stats.total, icon: "👥", gradient: "from-indigo-400 to-violet-500" },
-                          { label: "HR Managers", value: stats.hrManagers, icon: "🎯", gradient: "from-emerald-400 to-teal-500" },
-                          { label: "Administrators", value: stats.admins, icon: "🛡", gradient: "from-violet-400 to-purple-600" },
-                          { label: "Employees", value: stats.employees, icon: "👤", gradient: "from-sky-400 to-blue-500" },
-                        ].map((s) => (
-            <div key={s.label} className={`bg-gradient-to-br ${s.gradient} p-6 rounded-2xl text-white hover:-translate-y-1 hover:shadow-lg transition-all duration-300`}>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-white/80 text-xs font-semibold uppercase tracking-wider">{s.label}</p>
-                <span className="text-2xl">{s.icon}</span>
-              </div>
-              <p className="text-4xl font-bold">{loading ? "..." : s.value}</p>
-            </div>
-          ))}
-                  </div>
+                          { label: "Total System Users", value: stats.total, icon: Users, sub: "Across all tenants" },
+                          { label: "HR Managers", value: stats.hrManagers, icon: UserCheck, sub: "Tenant administrators" },
+                          { label: "Administrators", value: stats.admins, icon: ShieldCheck, sub: "Platform superadmins" },
+                          { label: "Employees", value: stats.employees, icon: User, sub: "Active workforce" },
+                        ].map((s) => {
+                          const IconComponent = s.icon;
+                          return (
+                            <div
+                              key={s.label}
+                              className="rounded-2xl bg-gradient-to-br from-primary-600 to-primary-700 p-5 text-white shadow-sm flex items-start justify-between gap-3 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-white/85 truncate">{s.label}</p>
+                                <p className="mt-2 text-3xl font-bold tracking-tight">{loading ? "..." : s.value}</p>
+                                <p className="mt-1 text-xs text-white/75 truncate">{s.sub}</p>
+                              </div>
+                              <div className="shrink-0 rounded-xl bg-white/20 p-2.5 text-white backdrop-blur-xs flex items-center justify-center">
+                                <IconComponent size={20} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
 
                     {/* Filters & View Switcher Toolbar */}
                     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
@@ -399,7 +408,7 @@ const AdminSystemUsers = () => {
                                               <div className="overflow-x-auto">
                                                 <table className="w-full text-xs">
                                                   <thead>
-                                                    <tr className="bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs">
+                                                    <tr className="bg-gradient-to-r from-slate-900 via-primary-950 to-slate-900 text-white text-xs">
                                                       {["Name", "Email", "Company", "Role", "Joined Date", "Status", "Actions"].map((h) => (
                                                         <th key={h} className="px-5 py-4 text-left font-semibold">{h}</th>
                                                       ))}
@@ -445,10 +454,10 @@ const AdminSystemUsers = () => {
                                             {viewingUser && (
                                               <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
                                                 <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden border border-gray-100">
-                                                  <div className="flex items-center justify-between p-6 bg-gradient-to-r from-indigo-600 to-violet-600 text-white">
+                                                  <div className="flex items-center justify-between p-6 bg-gradient-to-r from-slate-900 via-primary-950 to-slate-900 text-white">
                                                     <div>
                                                       <h3 className="text-xl font-bold">User Account Details</h3>
-                                                      <p className="text-indigo-200 text-xs mt-0.5">{viewingUser.email}</p>
+                                                      <p className="text-primary-200 text-xs mt-0.5">{viewingUser.email}</p>
                                                     </div>
                                                     <button onClick={() => { setViewingUser(null); setSelectedRole(""); }} className="p-1.5 hover:bg-white/20 rounded-xl transition-colors">
                                                       <X size={18} />
@@ -469,15 +478,15 @@ const AdminSystemUsers = () => {
                 ))}
                                               </div>
 
-              <div className="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100">
-                <p className="text-xs font-bold text-indigo-900 mb-2 flex items-center gap-2">
-                  <UserCog size={16} className="text-indigo-600" /> Assign / Change Role
+              <div className="bg-primary-50/60 p-4 rounded-2xl border border-primary-100">
+                <p className="text-xs font-bold text-primary-900 mb-2 flex items-center gap-2">
+                  <UserCog size={16} className="text-primary-600" /> Assign / Change Role
                 </p>
                 <div className="flex gap-2">
                   <select
                     value={selectedRole}
                     onChange={(e) => setSelectedRole(e.target.value)}
-                    className="flex-1 px-3 py-2 border border-indigo-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                    className="flex-1 px-3 py-2 border border-primary-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 bg-white"
                   >
                     <option value="">Select a role…</option>
                     <option value="HR_MANAGER">HR Manager</option>
@@ -487,7 +496,7 @@ const AdminSystemUsers = () => {
                   <button
                     onClick={() => handleAssignRole(viewingUser.id)}
                     disabled={!selectedRole}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl font-semibold text-xs shadow-xs transition-colors flex items-center gap-1.5"
+                    className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:opacity-40 text-white rounded-xl font-semibold text-xs shadow-xs transition-colors flex items-center gap-1.5"
                   >
                     <CheckCircle size={15} /> Assign
                   </button>
