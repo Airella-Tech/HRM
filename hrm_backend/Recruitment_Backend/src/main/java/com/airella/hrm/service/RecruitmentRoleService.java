@@ -434,9 +434,26 @@ public class RecruitmentRoleService {
                             new DefaultRoleSeed(
                                     "Recruitment Manager",
                                     "Oversees recruitment activities and manages recruitment responsibilities according to assigned permissions.",
-                                    List.of("VACANCY_CREATE", "VACANCY_APPROVE", "VACANCY_PUBLISH", "APPLICATION_VIEW", "APPLICATION_SCREEN",
-                                            "APPLICATION_SHORTLIST", "INTERVIEW_SCHEDULE", "INTERVIEW_ASSIGN",
-                                            "INTERVIEW_EVALUATE", "INTERVIEW_PROGRESS_VIEW", "INTERVIEW_DECIDE", "OFFER_MANAGE", "RECRUITMENT_ROLE_ADMIN")
+                                    List.of(
+                                            "VACANCY_CREATE",
+                                            "VACANCY_APPROVE",
+                                            "VACANCY_PUBLISH",
+                                            "APPLICATION_VIEW",
+                                            "APPLICATION_SCREEN",
+                                            "APPLICATION_SHORTLIST",
+                                            "INTERVIEW_SCHEDULE",
+                                            "INTERVIEW_ASSIGN",
+                                            "INTERVIEW_EVALUATE",
+                                            "INTERVIEW_PROGRESS_VIEW",
+                                            "INTERVIEW_DECIDE",
+                                            "INTERVIEW_TEMPLATE_VIEW",
+                                            "INTERVIEW_TEMPLATE_CREATE",
+                                            "INTERVIEW_TEMPLATE_EDIT",
+                                            "INTERVIEW_TEMPLATE_DELETE",
+                                            "INTERVIEW_TEMPLATE_ASSIGN",
+                                            "OFFER_MANAGE",
+                                            "RECRUITMENT_ROLE_ADMIN"
+                                    )
                             )
                     );
 
@@ -488,6 +505,36 @@ public class RecruitmentRoleService {
                                             "[COMPANY_SEED] Added INTERVIEW_DECIDE to Recruitment Manager for company ID {}",
                                             companyId
                                     );
+                                }
+                            }
+
+                            // Add interview template management permissions to existing Recruitment Manager roles.
+                            if (seed.roleName().equals("Recruitment Manager")) {
+
+                                List<String> templatePermissions = List.of(
+                                        "INTERVIEW_TEMPLATE_VIEW",
+                                        "INTERVIEW_TEMPLATE_CREATE",
+                                        "INTERVIEW_TEMPLATE_EDIT",
+                                        "INTERVIEW_TEMPLATE_DELETE",
+                                        "INTERVIEW_TEMPLATE_ASSIGN"
+                                );
+
+                                for (String permissionCode : templatePermissions) {
+
+                                    Optional<RecruitmentPermission> templatePermission =
+                                            permissionRepo.findByPermissionCode(permissionCode);
+
+                                    if (templatePermission.isPresent()
+                                            && role.getPermissions().add(templatePermission.get())) {
+
+                                        updated = true;
+
+                                        log.info(
+                                                "[COMPANY_SEED] Added {} to Recruitment Manager for company ID {}",
+                                                permissionCode,
+                                                companyId
+                                        );
+                                    }
                                 }
                             }
 

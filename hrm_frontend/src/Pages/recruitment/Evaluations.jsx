@@ -30,52 +30,6 @@ import VacancyGroupCard from "./VacancyGroupCard";
 import { recruitmentApi } from "../../services/api";
 import { avatarColorClass } from "../../utils/avatarColor";
 
-// Each round has exactly six criteria.
-// These keys must match InterviewEvaluationService.java.
-const CRITERIA_BY_ROUND = {
-  TECHNICAL: [
-    { key: "programmingKnowledge", label: "Programming Knowledge" },
-    { key: "technicalSkills", label: "Technical Skills" },
-    { key: "problemSolvingAbility", label: "Problem-Solving Ability" },
-    { key: "codingAndLogicalThinking", label: "Coding & Logical Thinking" },
-    { key: "practicalExperience", label: "Practical Experience" },
-    { key: "technicalAssessment", label: "Overall Technical Assessment" },
-  ],
-
-  HR: [
-    { key: "communicationSkills", label: "Communication Skills" },
-    { key: "confidence", label: "Confidence" },
-    { key: "teamwork", label: "Teamwork" },
-    { key: "adaptability", label: "Adaptability" },
-    {
-      key: "salaryExpectationsAndCulturalFit",
-      label: "Salary Expectations & Cultural Fit",
-    },
-    { key: "behaviouralAssessment", label: "Behavioural Assessment" },
-  ],
-
-  "HIRING MANAGER": [
-    { key: "roleSpecificKnowledge", label: "Role-specific Knowledge" },
-    { key: "decisionMaking", label: "Decision Making" },
-    { key: "leadershipOwnership", label: "Leadership & Ownership" },
-    { key: "relevantWorkExperience", label: "Relevant Work Experience" },
-    { key: "jobRoleSuitability", label: "Job Role Suitability" },
-    { key: "strategicThinking", label: "Strategic Thinking" },
-  ],
-
-  FINAL: [
-    { key: "overallSuitability", label: "Overall Suitability" },
-    { key: "careerGoals", label: "Career Goals" },
-    { key: "longTermCommitment", label: "Long-term Commitment" },
-    { key: "professionalAttitude", label: "Professional Attitude" },
-    {
-      key: "finalHiringRecommendation",
-      label: "Final Hiring Recommendation",
-    },
-    { key: "finalAssessment", label: "Final Assessment" },
-  ],
-};
-
 const RECOMMENDATIONS = [
   { value: "STRONG_HIRE", label: "Strong Hire" },
   { value: "HIRE", label: "Hire" },
@@ -85,9 +39,7 @@ const RECOMMENDATIONS = [
 ];
 
 const normalizeRecommendation = (value) => {
-  const raw = String(value ?? "")
-    .trim()
-    .toUpperCase();
+  const raw = String(value ?? "").trim().toUpperCase();
 
   const aliases = {
     STRONGLY_RECOMMEND: "STRONG_HIRE",
@@ -109,25 +61,18 @@ const normalizeRecommendation = (value) => {
     : "";
 };
 
-const normalizeRound = (round) => {
-  const value = String(round ?? "")
+const normalizeRoundName = (round) =>
+  String(round ?? "")
     .trim()
-    .toUpperCase()
+    .toLowerCase()
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ");
 
-  if (value.includes("TECHNICAL")) return "TECHNICAL";
-  if (value === "HR" || value.includes("HR INTERVIEW")) return "HR";
-  if (value.includes("HIRING MANAGER")) return "HIRING MANAGER";
-  if (value.includes("FINAL")) return "FINAL";
-
-  return null;
-};
-
-const getCriteriaForRound = (round) => {
-  const normalized = normalizeRound(round);
-  return normalized ? CRITERIA_BY_ROUND[normalized] : [];
-};
+const normalizeInterviewStatus = (status) =>
+  String(status ?? "PENDING")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
 
 const emptyEvaluation = () => ({
   criteriaScores: {},
@@ -137,8 +82,6 @@ const emptyEvaluation = () => ({
   recommendation: "",
 });
 
-// Safely parse criteriaScores whether the API returns an object
-// or a JSON string.
 const parseCriteriaScores = (value) => {
   let scores = value;
 
@@ -155,13 +98,16 @@ const parseCriteriaScores = (value) => {
   }
 
   return Object.fromEntries(
-    Object.entries(scores).map(([key, value]) => [
+    Object.entries(scores).map(([key, score]) => [
       key,
-      value == null ? 0 : Number(value),
+      score == null ? 0 : Number(score),
     ]),
   );
 };
 
+/**
+ * Extracts arrays from common API response wrappers.
+ */
 const unwrap = (response) => {
   let data = response;
 
@@ -200,11 +146,197 @@ const unwrap = (response) => {
   return [];
 };
 
-const normalizeInterviewStatus = (status) =>
-  String(status ?? "PENDING")
-    .trim()
-    .toUpperCase()
-    .replace(/[\s-]+/g, "_");
+/**
+ * Extracts a single object from common API response wrappers.
+ * Unlike unwrap(), this function does not expect an array.
+ */
+const unwrapObject = (response) => {
+  let data = response;
+
+  for (let i = 0; i < 8; i += 1) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return null;
+    }
+
+    if (data.data && typeof data.data === "object") {
+      data = data.data;
+      continue;
+    }
+
+    if (data.result && typeof data.result === "object") {
+      data = data.result;
+      continue;
+    }
+
+    if (data.payload && typeof data.payload === "object") {
+      data = data.payload;
+      continue;
+    }
+
+    return data;
+  }
+
+  return null;
+};
+
+const getNestedId = (value) => {
+  if (value == null) return null;
+
+  if (typeof value === "number" || typeof value === "string") {
+    return value;
+  }
+
+  return (
+    value.id ??
+    value.vacancyId ??
+    value.jobVacancyId ??
+    value.applicationId ??
+    null
+  );
+};
+
+/**
+ * Normalize criteria returned by InterviewTemplateResponseDTO.
+ *
+ * Backend fields:
+ * criteriaKey, criteriaName, description, required, displayOrder
+ */
+const normalizeTemplateCriteria = (criteriaList) => {
+  if (!Array.isArray(criteriaList)) return [];
+
+  return criteriaList
+    .filter((item) => item && typeof item === "object")
+    .map((item, index) => ({
+      key: String(
+        item.criteriaKey ??
+          item.key ??
+          item.code ??
+          `criterion${index + 1}`,
+      ).trim(),
+      label: String(
+        item.criteriaName ??
+          item.name ??
+          item.label ??
+          item.criteriaKey ??
+          `Criterion ${index + 1}`,
+      ).trim(),
+      description: String(item.description ?? "").trim(),
+      required: item.required !== false,
+      displayOrder: Number(item.displayOrder ?? index + 1),
+    }))
+    .filter((item) => item.key && item.label)
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+};
+
+/**
+ * Normalize the rounds array from the assigned interview template.
+ */
+const normalizeTemplateRounds = (template) => {
+  if (!template || !Array.isArray(template.rounds)) return [];
+
+  return template.rounds
+    .filter((round) => round && typeof round === "object")
+    .map((round, index) => ({
+      id: round.roundId ?? round.id ?? null,
+      name: String(
+        round.roundName ?? round.name ?? round.title ?? "",
+      ).trim(),
+      order: Number(round.roundOrder ?? round.displayOrder ?? index + 1),
+      durationMinutes: Number(round.durationMinutes ?? 0),
+      criteria: normalizeTemplateCriteria(round.criteria),
+    }))
+    .filter((round) => round.name && round.criteria.length > 0)
+    .sort((a, b) => a.order - b.order);
+};
+
+/**
+ * Finds template information inside an assignment response.
+ *
+ * The assignment endpoint may return:
+ * - the template and its rounds directly;
+ * - a nested template/interviewTemplate object;
+ * - a template ID that can be used with getInterviewTemplate().
+ */
+const findTemplateInAssignment = (assignment) => {
+  if (!assignment || typeof assignment !== "object") return null;
+
+  const possibleTemplates = [
+    assignment,
+    assignment.template,
+    assignment.interviewTemplate,
+    assignment.assignedTemplate,
+    assignment.templateVersion,
+    assignment.version,
+    assignment.templateVersion?.template,
+    assignment.interviewTemplateVersion,
+  ];
+
+  return (
+    possibleTemplates.find(
+      (candidate) =>
+        candidate &&
+        typeof candidate === "object" &&
+        Array.isArray(candidate.rounds),
+    ) ?? null
+  );
+};
+
+const getTemplateIdFromAssignment = (assignment) => {
+  if (!assignment) return null;
+
+  return (
+    assignment.templateId ??
+    assignment.interviewTemplateId ??
+    assignment.template?.templateId ??
+    assignment.template?.id ??
+    assignment.interviewTemplate?.templateId ??
+    assignment.interviewTemplate?.id ??
+    assignment.assignedTemplate?.templateId ??
+    assignment.assignedTemplate?.id ??
+    assignment.templateVersion?.templateId ??
+    assignment.templateVersion?.template?.templateId ??
+    null
+  );
+};
+
+/**
+ * Match the interview's round name with the configured template round.
+ *
+ * Exact normalized matching is preferred. The aliases handle common
+ * differences such as "Technical" and "Technical Interview".
+ */
+const findMatchingTemplateRound = (rounds, interviewRound) => {
+  if (!Array.isArray(rounds) || rounds.length === 0) return null;
+
+  const target = normalizeRoundName(interviewRound);
+  if (!target) return null;
+
+  const exactMatch = rounds.find(
+    (round) => normalizeRoundName(round.name) === target,
+  );
+
+  if (exactMatch) return exactMatch;
+
+  const aliases = {
+    technical: ["technical interview"],
+    "technical interview": ["technical"],
+    hr: ["hr interview", "human resources", "human resources interview"],
+    "hr interview": ["hr", "human resources", "human resources interview"],
+    "hiring manager": ["hiring manager interview"],
+    "hiring manager interview": ["hiring manager"],
+    final: ["final interview", "final round"],
+    "final interview": ["final", "final round"],
+    "final round": ["final", "final interview"],
+  };
+
+  const possibleNames = aliases[target] ?? [];
+
+  return (
+    rounds.find((round) =>
+      possibleNames.includes(normalizeRoundName(round.name)),
+    ) ?? null
+  );
+};
 
 const normalizeInterview = (item) => {
   const candidate = item?.candidate ?? item?.applicant ?? {};
@@ -260,6 +392,18 @@ const normalizeInterview = (item) => {
   const rawTime =
     item?.time ?? item?.interviewTime ?? item?.scheduledTime ?? "";
 
+  const vacancyId =
+    getNestedId(item?.vacancyId) ??
+    getNestedId(item?.jobVacancyId) ??
+    getNestedId(item?.jobVacancy) ??
+    getNestedId(item?.vacancy) ??
+    getNestedId(item?.job) ??
+    getNestedId(item?.position) ??
+    getNestedId(application?.vacancyId) ??
+    getNestedId(application?.jobVacancyId) ??
+    getNestedId(application?.vacancy) ??
+    getNestedId(job);
+
   return {
     ...item,
 
@@ -269,6 +413,8 @@ const normalizeInterview = (item) => {
       item?.interview?.id ??
       item?.interview?.interviewId ??
       null,
+
+    vacancyId,
 
     candidateId:
       item?.candidateId ?? candidate?.id ?? candidate?.candidateId ?? null,
@@ -303,6 +449,12 @@ const normalizeInterview = (item) => {
 
     interviewerName:
       item?.interviewerName ?? interviewer?.fullName ?? interviewer?.name ?? "",
+
+    department:
+      item?.department ??
+      job?.department ??
+      application?.department ??
+      "Department not specified",
   };
 };
 
@@ -317,7 +469,6 @@ const normalizeEvaluation = (item) => {
 
   const criteriaScores = parseCriteriaScores(item?.criteriaScores);
 
-  // Legacy fields are retained only for older evaluations.
   const legacyScores = {
     technicalKnowledge: Number(item?.technicalKnowledge ?? 0),
     problemSolving: Number(item?.problemSolving ?? 0),
@@ -401,14 +552,16 @@ const formatDate = (value) => {
 };
 
 const formatTime = (value) => {
-      if (!value) return "";
-      const [hours, mins] = String(value).split(":").map(Number);
-      const date = new Date();
-      date.setHours(hours, mins, 0, 0);
-      return date.toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-      });
+  if (!value) return "";
+
+  const [hours, mins] = String(value).split(":").map(Number);
+  const date = new Date();
+  date.setHours(hours, mins, 0, 0);
+
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
 };
 
 const getScheduledDateTime = (interview) => {
@@ -449,8 +602,8 @@ function StatusBadge({ status }) {
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold shadow-xs ${
         submitted
-          ? "bg-green-50 text-green-700 border-green-200"
-          : "bg-amber-50 text-amber-700 border-amber-200"
+          ? "border-green-200 bg-green-50 text-green-700"
+          : "border-amber-200 bg-amber-50 text-amber-700"
       }`}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
@@ -461,6 +614,7 @@ function StatusBadge({ status }) {
 
 function InterviewStatusBadge({ status }) {
   const normalized = normalizeInterviewStatus(status);
+
   const labels = {
     COMPLETED: "Completed",
     SCHEDULED: "Scheduled",
@@ -470,10 +624,10 @@ function InterviewStatusBadge({ status }) {
 
   const style =
     normalized === "COMPLETED"
-      ? "bg-green-50 text-green-700 border-green-200"
+      ? "border-green-200 bg-green-50 text-green-700"
       : normalized === "CANCELLED"
-        ? "bg-red-50 text-red-700 border-red-200"
-        : "bg-amber-50 text-amber-700 border-amber-200";
+        ? "border-red-200 bg-red-50 text-red-700"
+        : "border-amber-200 bg-amber-50 text-amber-700";
 
   return (
     <span
@@ -509,6 +663,8 @@ export default function RecruitmentEvaluations() {
   const [collapsedGroups, setCollapsedGroups] = useState({});
 
   const [selectedInterview, setSelectedInterview] = useState(null);
+  const [selectedCriteria, setSelectedCriteria] = useState([]);
+  const [criteriaLoading, setCriteriaLoading] = useState(false);
   const [form, setForm] = useState(emptyEvaluation);
 
   const [notice, setNotice] = useState("");
@@ -524,6 +680,12 @@ export default function RecruitmentEvaluations() {
 
   // Prevent overlapping automatic refresh requests.
   const loadingRequestRef = useRef(false);
+
+  // Cache criteria by vacancy ID to avoid repeatedly requesting the same template.
+  const templateCriteriaCacheRef = useRef(new Map());
+
+  // Prevent an older template request from overwriting a newer modal selection.
+  const selectionRequestRef = useRef(0);
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
     if (loadingRequestRef.current) return;
@@ -552,13 +714,10 @@ export default function RecruitmentEvaluations() {
 
       setInterviews(normalizedInterviews);
 
-      // IMPORTANT:
-      // Use only the current interviewer's evaluation endpoint.
-      // Do not fall back to getInterviewEvaluations(), because it may
-      // expose evaluations submitted by other interviewers.
+      // Keep evaluations scoped to the logged-in interviewer.
       if (typeof recruitmentApi?.getMyEvaluations !== "function") {
         throw new Error(
-          "getMyEvaluations() is missing from src/services/api.js. Configure a backend endpoint that returns only the logged-in interviewer's evaluations.",
+          "getMyEvaluations() is missing from src/services/api.js. Configure an endpoint that returns only the logged-in interviewer's evaluations.",
         );
       }
 
@@ -569,8 +728,6 @@ export default function RecruitmentEvaluations() {
         .map(normalizeEvaluation)
         .filter((evaluation) => evaluation.interviewId != null);
 
-      // Keep one evaluation per interview for the logged-in interviewer.
-      // The backend endpoint must enforce this user-level restriction.
       const uniqueEvaluations = Array.from(
         new Map(
           normalizedEvaluations.map((evaluation) => [
@@ -617,8 +774,6 @@ export default function RecruitmentEvaluations() {
     return () => window.clearInterval(intervalId);
   }, [loadData]);
 
-  // This lookup is safe only because evaluations are loaded from
-  // getMyEvaluations(), which must be scoped to the logged-in interviewer.
   const getEvaluation = useCallback(
     (interviewId) =>
       evaluations.find(
@@ -632,6 +787,97 @@ export default function RecruitmentEvaluations() {
       getEvaluation(interview.id)?.submitted ? "Submitted" : "Pending",
     [getEvaluation],
   );
+
+  /**
+   * Load the template assigned to a vacancy and return the criteria
+   * for the selected interview round.
+   *
+   * The vacancy assignment response is checked first because it may
+   * contain the assigned template version and its rounds already.
+   */
+  const loadCriteriaForInterview = useCallback(async (interview) => {
+    const vacancyId = interview?.vacancyId;
+
+    if (vacancyId == null || String(vacancyId).trim() === "") {
+      throw new Error(
+        "The interview response does not contain a vacancy ID. The assigned interview template cannot be loaded.",
+      );
+    }
+
+    const cacheKey = String(vacancyId);
+    const cachedRounds = templateCriteriaCacheRef.current.get(cacheKey);
+
+    let rounds = cachedRounds;
+
+    if (!rounds) {
+      if (
+        typeof recruitmentApi?.getVacancyInterviewTemplate !== "function"
+      ) {
+        throw new Error(
+          "getVacancyInterviewTemplate() is missing from src/services/api.js.",
+        );
+      }
+
+      const assignmentResponse =
+        await recruitmentApi.getVacancyInterviewTemplate(vacancyId);
+
+      const assignment = unwrapObject(assignmentResponse);
+
+      if (!assignment) {
+        throw new Error(
+          "No interview template assignment was returned for this vacancy.",
+        );
+      }
+
+      // Prefer the exact assigned template version if the assignment
+      // response includes its rounds.
+      let template = findTemplateInAssignment(assignment);
+
+      // If the assignment only contains templateId, retrieve the template.
+      if (!template) {
+        const templateId = getTemplateIdFromAssignment(assignment);
+
+        if (templateId == null) {
+          throw new Error(
+            "The vacancy has an interview-template assignment, but its template details or template ID were not returned.",
+          );
+        }
+
+        if (typeof recruitmentApi?.getInterviewTemplate !== "function") {
+          throw new Error(
+            "getInterviewTemplate() is missing from src/services/api.js.",
+          );
+        }
+
+        const templateResponse =
+          await recruitmentApi.getInterviewTemplate(templateId);
+
+        template = unwrapObject(templateResponse);
+      }
+
+      rounds = normalizeTemplateRounds(template);
+
+      if (!rounds.length) {
+        throw new Error(
+          "The assigned interview template does not contain any configured rounds or evaluation criteria.",
+        );
+      }
+
+      templateCriteriaCacheRef.current.set(cacheKey, rounds);
+    }
+
+    const matchingRound = findMatchingTemplateRound(rounds, interview.round);
+
+    if (!matchingRound) {
+      const configuredRounds = rounds.map((round) => round.name).join(", ");
+
+      throw new Error(
+        `The interview round "${interview.round}" was not found in the template assigned to this vacancy. Configured rounds: ${configuredRounds}.`,
+      );
+    }
+
+    return matchingRound.criteria;
+  }, []);
 
   const filteredInterviews = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -654,15 +900,18 @@ export default function RecruitmentEvaluations() {
 
       const evaluationStatus = evaluation?.submitted ? "Submitted" : "Pending";
 
-      const normalizedInterviewRound = normalizeRound(interview.round);
+      const normalizedInterviewRound = normalizeRoundName(interview.round);
       const normalizedFilterRound =
-        roundFilter === "All" ? "All" : normalizeRound(roundFilter);
+        roundFilter === "All" ? "All" : normalizeRoundName(roundFilter);
 
+      // Round filtering is based on the configured round label rather
+      // than a fixed list of round types.
       return (
         matchesSearch &&
         (statusFilter === "All" || evaluationStatus === statusFilter) &&
         (normalizedFilterRound === "All" ||
-          normalizedInterviewRound === normalizedFilterRound)
+          normalizedInterviewRound === normalizedFilterRound ||
+          normalizedInterviewRound.includes(normalizedFilterRound))
       );
     });
   }, [interviews, evaluations, search, statusFilter, roundFilter]);
@@ -672,22 +921,13 @@ export default function RecruitmentEvaluations() {
 
     filteredInterviews.forEach((interview) => {
       const title = interview.jobTitle || "Position not specified";
-      const key = String(
-        interview.vacancyId ??
-          interview.vacancy_id ??
-          interview.jobTitle ??
-          title,
-      );
+      const key = String(interview.vacancyId ?? interview.jobTitle ?? title);
 
       if (!groups.has(key)) {
         groups.set(key, {
           key,
           title,
-          department:
-            interview.department ??
-            interview.job?.department ??
-            interview.vacancy?.department ??
-            "Department not specified",
+          department: interview.department ?? "Department not specified",
           rows: [],
         });
       }
@@ -706,76 +946,118 @@ export default function RecruitmentEvaluations() {
     );
   };
 
-  const selectedCriteria = selectedInterview
-    ? getCriteriaForRound(selectedInterview.round)
-    : [];
-
   const selectedEvaluation = selectedInterview
     ? getEvaluation(selectedInterview.id)
     : null;
 
-  const openEvaluation = (interview) => {
-    const existing = getEvaluation(interview.id);
-    const criteria = getCriteriaForRound(interview.round);
+  /**
+   * Open the evaluation modal only after the assigned vacancy template
+   * has been loaded successfully.
+   */
+  const openEvaluation = async (interview) => {
+    const requestId = selectionRequestRef.current + 1;
+    selectionRequestRef.current = requestId;
 
-    const savedScores = existing?.criteriaScores ?? {};
-
-    const criteriaScores = Object.fromEntries(
-      criteria.map((criterion) => {
-        let score = Number(savedScores[criterion.key] ?? 0);
-
-        // Older evaluations used five general fields instead of
-        // the new round-specific criteria.
-        if (!score && existing?.legacyScores) {
-          const legacyFallback = {
-            programmingKnowledge: "technicalKnowledge",
-            technicalSkills: "technicalKnowledge",
-            problemSolvingAbility: "problemSolving",
-            codingAndLogicalThinking: "problemSolving",
-            practicalExperience: "roleSpecificSkills",
-            technicalAssessment: "technicalKnowledge",
-
-            communicationSkills: "communication",
-            confidence: "professionalism",
-            teamwork: "communication",
-            adaptability: "professionalism",
-            salaryExpectationsAndCulturalFit: "roleSpecificSkills",
-            behaviouralAssessment: "professionalism",
-
-            roleSpecificKnowledge: "roleSpecificSkills",
-            decisionMaking: "problemSolving",
-            leadershipOwnership: "professionalism",
-            relevantWorkExperience: "technicalKnowledge",
-            jobRoleSuitability: "roleSpecificSkills",
-            strategicThinking: "problemSolving",
-
-            overallSuitability: "roleSpecificSkills",
-            careerGoals: "professionalism",
-            longTermCommitment: "professionalism",
-            professionalAttitude: "professionalism",
-            finalHiringRecommendation: "technicalKnowledge",
-            finalAssessment: "technicalKnowledge",
-          };
-
-          const fallbackKey = legacyFallback[criterion.key];
-          score = Number(existing.legacyScores[fallbackKey] ?? 0);
-        }
-
-        return [criterion.key, score];
-      }),
-    );
-
-    setForm({
-      ...emptyEvaluation(),
-      criteriaScores,
-      strengths: existing?.strengths ?? "",
-      areasForImprovement: existing?.areasForImprovement ?? "",
-      feedback: existing?.feedback ?? "",
-      recommendation: normalizeRecommendation(existing?.recommendation),
-    });
-
-    setSelectedInterview(interview);
     setNotice("");
+    setCriteriaLoading(true);
+    setSelectedInterview(null);
+    setSelectedCriteria([]);
+    setForm(emptyEvaluation());
+
+    try {
+      const criteria = await loadCriteriaForInterview(interview);
+
+      // Ignore this result if the user opened another interview meanwhile.
+      if (selectionRequestRef.current !== requestId) return;
+
+      const existing = getEvaluation(interview.id);
+      const savedScores = existing?.criteriaScores ?? {};
+
+      const legacyFallback = {
+        programmingKnowledge: "technicalKnowledge",
+        technicalSkills: "technicalKnowledge",
+        problemSolvingAbility: "problemSolving",
+        codingAndLogicalThinking: "problemSolving",
+        practicalExperience: "roleSpecificSkills",
+        technicalAssessment: "technicalKnowledge",
+
+        communicationSkills: "communication",
+        confidence: "professionalism",
+        teamwork: "communication",
+        adaptability: "professionalism",
+        salaryExpectationsAndCulturalFit: "roleSpecificSkills",
+        behaviouralAssessment: "professionalism",
+
+        roleSpecificKnowledge: "roleSpecificSkills",
+        decisionMaking: "problemSolving",
+        leadershipOwnership: "professionalism",
+        relevantWorkExperience: "technicalKnowledge",
+        jobRoleSuitability: "roleSpecificSkills",
+        strategicThinking: "problemSolving",
+
+        overallSuitability: "roleSpecificSkills",
+        careerGoals: "professionalism",
+        longTermCommitment: "professionalism",
+        professionalAttitude: "professionalism",
+        finalHiringRecommendation: "technicalKnowledge",
+        finalAssessment: "technicalKnowledge",
+      };
+
+      const criteriaScores = Object.fromEntries(
+        criteria.map((criterion) => {
+          let score = Number(savedScores[criterion.key] ?? 0);
+
+          // Retain support for old evaluations that used the previous
+          // hard-coded criterion keys.
+          if (!score && existing?.legacyScores) {
+            const fallbackKey = legacyFallback[criterion.key];
+
+            if (fallbackKey) {
+              score = Number(existing.legacyScores[fallbackKey] ?? 0);
+            }
+          }
+
+          return [
+            criterion.key,
+            Number.isFinite(score) ? score : 0,
+          ];
+        }),
+      );
+
+      setSelectedCriteria(criteria);
+
+      setForm({
+        ...emptyEvaluation(),
+        criteriaScores,
+        strengths: existing?.strengths ?? "",
+        areasForImprovement: existing?.areasForImprovement ?? "",
+        feedback: existing?.feedback ?? "",
+        recommendation: normalizeRecommendation(existing?.recommendation),
+      });
+
+      setSelectedInterview(interview);
+    } catch (error) {
+      console.error("Could not load assigned interview criteria:", error);
+
+      if (selectionRequestRef.current === requestId) {
+        setNotice(
+          error?.message ||
+            "Could not load the evaluation criteria for this interview.",
+        );
+        setNoticeType("error");
+      }
+    } finally {
+      if (selectionRequestRef.current === requestId) {
+        setCriteriaLoading(false);
+      }
+    }
+  };
+
+  const closeEvaluation = () => {
+    selectionRequestRef.current += 1;
+    setSelectedInterview(null);
+    setSelectedCriteria([]);
+    setCriteriaLoading(false);
   };
 
   const updateScore = (key, value) => {
@@ -922,7 +1204,7 @@ export default function RecruitmentEvaluations() {
     if (!selectedInterview) return;
 
     const interviewId = selectedInterview.id;
-    const criteria = getCriteriaForRound(selectedInterview.round);
+    const criteria = selectedCriteria;
 
     if (interviewId == null || !/^\d+$/.test(String(interviewId))) {
       setNotice(
@@ -948,9 +1230,9 @@ export default function RecruitmentEvaluations() {
       return;
     }
 
-    if (criteria.length !== 6) {
+    if (!criteria.length) {
       setNotice(
-        "The interview round is not recognised. Please check the interview round name returned by the backend.",
+        "No evaluation criteria were found for this interview. Check the template assigned to its vacancy.",
       );
       setNoticeType("error");
       return;
@@ -959,15 +1241,38 @@ export default function RecruitmentEvaluations() {
     const criteriaScores = {};
 
     for (const criterion of criteria) {
-      const score = Number(form.criteriaScores?.[criterion.key]);
+      const rawScore = form.criteriaScores?.[criterion.key];
+      const score = Number(rawScore);
 
-      if (!Number.isInteger(score) || score < 1 || score > 5) {
-        setNotice(`Please provide a score from 1 to 5 for ${criterion.label}.`);
+      // Required criteria must have a score. Optional criteria may be skipped.
+      if (
+        criterion.required &&
+        (!Number.isInteger(score) || score < 1 || score > 5)
+      ) {
+        setNotice(
+          `Please provide a score from 1 to 5 for ${criterion.label}.`,
+        );
         setNoticeType("warning");
         return;
       }
 
-      criteriaScores[criterion.key] = score;
+      if (rawScore !== undefined && rawScore !== null && Number(rawScore) > 0) {
+        if (!Number.isInteger(score) || score < 1 || score > 5) {
+          setNotice(
+            `Please provide a valid score from 1 to 5 for ${criterion.label}.`,
+          );
+          setNoticeType("warning");
+          return;
+        }
+
+        criteriaScores[criterion.key] = score;
+      }
+    }
+
+    if (Object.keys(criteriaScores).length === 0) {
+      setNotice("Please score at least one evaluation criterion.");
+      setNoticeType("warning");
+      return;
     }
 
     const strengths = String(form.strengths ?? "").trim();
@@ -1000,12 +1305,11 @@ export default function RecruitmentEvaluations() {
       return;
     }
 
+    const scoredValues = Object.values(criteriaScores);
     const averageScore =
-      Object.values(criteriaScores).reduce((sum, score) => sum + score, 0) /
-      criteria.length;
+      scoredValues.reduce((sum, score) => sum + score, 0) /
+      scoredValues.length;
 
-    // These property names match InterviewEvaluationRequestDTO.java.
-    // The backend identifies the logged-in interviewer from authentication.
     const payload = {
       criteriaScores,
       strengths,
@@ -1020,7 +1324,7 @@ export default function RecruitmentEvaluations() {
     try {
       await recruitmentApi.submitInterviewEvaluation(interviewId, payload);
 
-      setSelectedInterview(null);
+      closeEvaluation();
 
       setNotice(
         `Your evaluation was submitted successfully. Average score: ${averageScore.toFixed(2)}/5.`,
@@ -1045,12 +1349,16 @@ export default function RecruitmentEvaluations() {
 
   const pendingCount = interviews.length - submittedCount;
 
-  const currentAverage = selectedCriteria.length
-    ? selectedCriteria.reduce(
+  const scoredCriteria = selectedCriteria.filter(
+    (criterion) => Number(form.criteriaScores?.[criterion.key] ?? 0) > 0,
+  );
+
+  const currentAverage = scoredCriteria.length
+    ? scoredCriteria.reduce(
         (sum, criterion) =>
-          sum + Number(form.criteriaScores?.[criterion.key] || 0),
+          sum + Number(form.criteriaScores?.[criterion.key] ?? 0),
         0,
-      ) / selectedCriteria.length
+      ) / scoredCriteria.length
     : 0;
 
   const renderEvaluationRow = (interview) => {
@@ -1087,11 +1395,13 @@ export default function RecruitmentEvaluations() {
             </div>
           </div>
         </td>
+
         <td className="whitespace-nowrap px-3 py-3.5">
           <span className="inline-flex rounded-md bg-primary-50 px-2 py-1 text-xs font-semibold text-primary-700">
             {interview.round}
           </span>
         </td>
+
         <td className="whitespace-nowrap px-3 py-3.5 text-slate-600">
           <div className="flex items-center gap-2">
             <CalendarDays size={15} className="text-slate-400" />
@@ -1101,16 +1411,16 @@ export default function RecruitmentEvaluations() {
             {interview.time ? formatTime(interview.time) : "Time not set"}
           </p>
         </td>
+
         <td className="whitespace-nowrap px-3 py-3.5">
           <InterviewStatusBadge status={interview.status} />
+
           {!isCompleted && !isCancelled && (
             <div className="mt-2">
               <button
                 type="button"
                 onClick={() => markInterviewCompleted(interview)}
-                disabled={
-                  !canComplete || updatingStatusId === interview.id
-                }
+                disabled={!canComplete || updatingStatusId === interview.id}
                 title={
                   canComplete
                     ? "Mark interview as completed"
@@ -1122,6 +1432,7 @@ export default function RecruitmentEvaluations() {
                   ? "Updating..."
                   : "Mark Completed"}
               </button>
+
               {!hasInterviewEnded(interview) && (
                 <p className="mt-1 max-w-[180px] text-[11px] text-slate-400">
                   Available after the interview time
@@ -1130,6 +1441,7 @@ export default function RecruitmentEvaluations() {
             </div>
           )}
         </td>
+
         <td className="whitespace-nowrap px-3 py-3.5">
           <StatusBadge status={evaluationStatus} />
           {evaluation && (
@@ -1138,6 +1450,7 @@ export default function RecruitmentEvaluations() {
             </p>
           )}
         </td>
+
         <td className="whitespace-nowrap px-3 py-3.5 text-right">
           <div className="inline-flex items-center justify-end gap-2">
             <button
@@ -1153,18 +1466,18 @@ export default function RecruitmentEvaluations() {
             >
               <Download size={15} />
             </button>
+
             {evaluationStatus === "Submitted" ? (
               <ViewButton
                 label="View"
                 onClick={() => openEvaluation(interview)}
-                disabled={!isCompleted && evaluationStatus !== "Submitted"}
                 title="View my evaluation"
               />
             ) : (
               <button
                 type="button"
                 onClick={() => openEvaluation(interview)}
-                disabled={!isCompleted && evaluationStatus !== "Submitted"}
+                disabled={!isCompleted}
                 title={
                   !isCompleted
                     ? "Mark the interview completed before evaluating"
@@ -1232,27 +1545,27 @@ export default function RecruitmentEvaluations() {
         )}
 
         <StatCardGrid cols={3}>
-            <StatCard
-              label="Assigned Interviews"
-              value={interviews.length}
-              caption="Interviews on your panel"
-              icon={ClipboardCheck}
-              tone="primary"
-            />
-            <StatCard
-              label="Pending Evaluations"
-              value={pendingCount}
-              caption="Waiting for you"
-              icon={Clock}
-              tone="amber"
-            />
-            <StatCard
-              label="Submitted Evaluations"
-              value={submittedCount}
-              caption="Already evaluated"
-              icon={CheckCircle2}
-              tone="green"
-            />
+          <StatCard
+            label="Assigned Interviews"
+            value={interviews.length}
+            caption="Interviews on your panel"
+            icon={ClipboardCheck}
+            tone="primary"
+          />
+          <StatCard
+            label="Pending Evaluations"
+            value={pendingCount}
+            caption="Waiting for you"
+            icon={Clock}
+            tone="amber"
+          />
+          <StatCard
+            label="Submitted Evaluations"
+            value={submittedCount}
+            caption="Already evaluated"
+            icon={CheckCircle2}
+            tone="green"
+          />
         </StatCardGrid>
 
         <FilterBar
@@ -1277,14 +1590,27 @@ export default function RecruitmentEvaluations() {
               value: roundFilter,
               onChange: setRoundFilter,
               allLabel: "All rounds",
-              options: ["Technical", "HR", "Hiring Manager", "Final"],
+              options: [
+                "Technical",
+                "HR",
+                "Hiring Manager",
+                "Final",
+              ],
             },
           ]}
           count={filteredInterviews.length}
           countLabel="interview"
-          onExpandAll={!loading && vacancyGroups.length > 0 ? expandAllGroups : undefined}
-          onCollapseAll={!loading && vacancyGroups.length > 0 ? collapseAllGroups : undefined}
-          hasActiveFilters={search !== "" || statusFilter !== "All" || roundFilter !== "All"}
+          onExpandAll={
+            !loading && vacancyGroups.length > 0 ? expandAllGroups : undefined
+          }
+          onCollapseAll={
+            !loading && vacancyGroups.length > 0
+              ? collapseAllGroups
+              : undefined
+          }
+          hasActiveFilters={
+            search !== "" || statusFilter !== "All" || roundFilter !== "All"
+          }
           onReset={() => {
             setSearch("");
             setStatusFilter("All");
@@ -1300,7 +1626,10 @@ export default function RecruitmentEvaluations() {
             </div>
           ) : vacancyGroups.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white px-6 py-14 text-center">
-              <ClipboardCheck className="mx-auto text-slate-400" size={30} />
+              <ClipboardCheck
+                className="mx-auto text-slate-400"
+                size={30}
+              />
               <h3 className="mt-3 font-semibold text-slate-800">
                 No assigned interviews found
               </h3>
@@ -1313,10 +1642,13 @@ export default function RecruitmentEvaluations() {
           ) : (
             vacancyGroups.map((group) => {
               const expanded = !collapsedGroups[group.key];
-              const pendingCount = group.rows.filter(
+
+              const groupPendingCount = group.rows.filter(
                 (interview) => getStatus(interview) === "Pending",
               ).length;
-              const submittedCount = group.rows.length - pendingCount;
+
+              const groupSubmittedCount =
+                group.rows.length - groupPendingCount;
 
               return (
                 <VacancyGroupCard
@@ -1327,8 +1659,14 @@ export default function RecruitmentEvaluations() {
                     group.rows.length === 1 ? "interview" : "interviews"
                   }`}
                   badges={[
-                    { label: `${pendingCount} pending`, tone: "amber" },
-                    { label: `${submittedCount} submitted`, tone: "green" },
+                    {
+                      label: `${groupPendingCount} pending`,
+                      tone: "amber",
+                    },
+                    {
+                      label: `${groupSubmittedCount} submitted`,
+                      tone: "green",
+                    },
                   ]}
                   expanded={expanded}
                   onToggle={() =>
@@ -1373,215 +1711,22 @@ export default function RecruitmentEvaluations() {
           )}
         </div>
 
-        <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 px-6 py-14 text-sm text-slate-500">
-              <RefreshCw size={18} className="animate-spin" />
-              Loading assigned interviews...
-            </div>
-          ) : filteredInterviews.length === 0 ? (
-            <div className="px-6 py-14 text-center">
-              <ClipboardCheck className="mx-auto text-slate-400" size={30} />
-              <h3 className="mt-3 font-semibold text-slate-800">
-                No assigned interviews found
-              </h3>
-              <p className="mx-auto mt-2 max-w-lg text-sm text-slate-500">
-                There are no interviews matching your account and current
-                filters. Check the backend assignment records if you expect
-                interviews here.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1050px] table-auto text-left text-sm text-slate-600">
-                <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="w-full whitespace-nowrap px-3 py-3">Candidate</th>
-                    <th className="whitespace-nowrap px-3 py-3">Interview Round</th>
-                    <th className="whitespace-nowrap px-3 py-3">Schedule</th>
-                    <th className="whitespace-nowrap px-3 py-3">Interview</th>
-                    <th className="whitespace-nowrap px-3 py-3">My Evaluation</th>
-                    <th className="w-[1%] whitespace-nowrap px-3 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-100">
-                  {filteredInterviews.map((interview) => {
-                    const evaluationStatus = getStatus(interview);
-                    const evaluation = getEvaluation(interview.id);
-
-                    const interviewStatus = normalizeInterviewStatus(
-                      interview.status,
-                    );
-
-                    const isCancelled = interviewStatus === "CANCELLED";
-                    const isCompleted = interviewStatus === "COMPLETED";
-
-                    const canComplete =
-                      hasInterviewEnded(interview) &&
-                      !isCancelled &&
-                      !isCompleted;
-
-                    return (
-                      <tr key={interview.id} className="transition-colors duration-150 hover:bg-slate-50/80">
-                        <td className="whitespace-nowrap px-3 py-3.5">
-                          <div className="flex items-center gap-3">
-                            <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${avatarColorClass(interview.candidateName)} text-xs font-bold text-white shadow-sm`}>
-                              {interview.candidateName
-                                .split(" ")
-                                .map((part) => part[0])
-                                .filter(Boolean)
-                                .slice(0, 2)
-                                .join("")
-                                .toUpperCase()}
-                            </div>
-                            <div>
-                              <p className="font-semibold text-slate-900">
-                                {interview.candidateName}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3.5">
-                          <span className="inline-flex rounded-md bg-primary-50 px-2 py-1 text-xs font-semibold text-primary-700">
-                            {interview.round}
-                          </span>
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3.5 text-slate-600">
-                          <div className="flex items-center gap-2">
-                            <CalendarDays
-                              size={15}
-                              className="text-slate-400"
-                            />
-                            {formatDate(interview.date)}
-                          </div>
-                          <p className="mt-1 pl-6 text-xs text-slate-400">
-                            {interview.time
-                              ? formatTime(interview.time)
-                              : "Time not set"}
-                          </p>
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3.5">
-                          <InterviewStatusBadge status={interview.status} />
-
-                          {!isCompleted && !isCancelled && (
-                            <div className="mt-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  markInterviewCompleted(interview)
-                                }
-                                disabled={
-                                  !canComplete ||
-                                  updatingStatusId === interview.id
-                                }
-                                title={
-                                  canComplete
-                                    ? "Mark interview as completed"
-                                    : "Available after the scheduled interview date and time"
-                                }
-                                className="rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                {updatingStatusId === interview.id
-                                  ? "Updating..."
-                                  : "Mark Completed"}
-                              </button>
-
-                              {!hasInterviewEnded(interview) && (
-                                <p className="mt-1 max-w-[180px] text-[11px] text-slate-400">
-                                  Available after the interview time
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3.5">
-                          <StatusBadge status={evaluationStatus} />
-
-                          {evaluation && (
-                            <p className="mt-1 text-xs text-slate-500">
-                              Average:{" "}
-                              {Number(evaluation.averageScore || 0).toFixed(2)}
-                              /5
-                            </p>
-                          )}
-                        </td>
-
-                        <td className="whitespace-nowrap px-3 py-3.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => downloadCandidateCV(interview)}
-                              disabled={
-                                !interview.applicationId ||
-                                downloadingApplicationId ===
-                                  String(interview.applicationId)
-                              }
-                              title="Download CV"
-                              aria-label="Download CV"
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-slate-700 shadow-xs hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              <Download size={15} />
-                            </button>
-
-                            {evaluationStatus === "Submitted" ? (
-                              <ViewButton
-                                label="View"
-                                onClick={() => openEvaluation(interview)}
-                                disabled={
-                                  !isCompleted && evaluationStatus !== "Submitted"
-                                }
-                                title="View my evaluation"
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => openEvaluation(interview)}
-                                disabled={
-                                  !isCompleted && evaluationStatus !== "Submitted"
-                                }
-                                title={
-                                  !isCompleted
-                                    ? "Mark the interview completed before evaluating"
-                                    : "Evaluate interview"
-                                }
-                                className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <Eye size={15} />
-                                Evaluate
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
         {selectedInterview && (
           <RecruitmentModal
             open={true}
-            onClose={() => setSelectedInterview(null)}
+            onClose={closeEvaluation}
             size="lg"
             title="Interview Evaluation"
             subtitle={`${selectedInterview.candidateName} · ${selectedInterview.round}`}
             footer={
               selectedEvaluation?.submitted ? (
-                <ModalButton onClick={() => setSelectedInterview(null)}>
+                <ModalButton onClick={closeEvaluation}>
                   Close
                 </ModalButton>
               ) : (
                 <>
                   <ModalButton
-                    onClick={() => setSelectedInterview(null)}
+                    onClick={closeEvaluation}
                     disabled={saving}
                   >
                     Cancel
@@ -1592,9 +1737,10 @@ export default function RecruitmentEvaluations() {
                     form="evaluation-form"
                     disabled={
                       saving ||
+                      criteriaLoading ||
+                      selectedCriteria.length === 0 ||
                       normalizeInterviewStatus(selectedInterview.status) !==
-                        "COMPLETED" ||
-                      selectedCriteria.length !== 6
+                        "COMPLETED"
                     }
                   >
                     <Send size={15} />
@@ -1604,349 +1750,380 @@ export default function RecruitmentEvaluations() {
               )
             }
           >
+            {criteriaLoading ? (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-5 py-10 text-sm text-slate-500">
+                <RefreshCw size={18} className="animate-spin" />
+                Loading assigned template criteria...
+              </div>
+            ) : selectedEvaluation?.submitted ? (
+              <div className="space-y-5">
+                <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+                  <CheckCircle2 className="mr-2 inline" size={17} />
+                  Your evaluation has been submitted and is read-only.
+                </div>
 
-              {selectedEvaluation?.submitted ? (
-                <div className="space-y-5">
-                  <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
-                    <CheckCircle2 className="mr-2 inline" size={17} />
-                    Your evaluation has been submitted and is read-only.
-                  </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <InfoItem
+                    icon={UserRound}
+                    label="Candidate"
+                    value={selectedInterview.candidateName}
+                  />
+                  <InfoItem
+                    icon={BriefcaseBusiness}
+                    label="Position"
+                    value={selectedInterview.jobTitle}
+                  />
+                  <InfoItem
+                    icon={ClipboardCheck}
+                    label="Interview Round"
+                    value={selectedInterview.round}
+                  />
+                  <InfoItem
+                    icon={CalendarDays}
+                    label="Interview Date"
+                    value={formatDate(selectedInterview.date)}
+                  />
+                  <InfoItem
+                    icon={CheckCircle2}
+                    label="Interview Status"
+                    value={normalizeInterviewStatus(
+                      selectedInterview.status,
+                    ).replace(/_/g, " ")}
+                  />
+                </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <InfoItem
-                      icon={UserRound}
-                      label="Candidate"
-                      value={selectedInterview.candidateName}
-                    />
-                    <InfoItem
-                      icon={BriefcaseBusiness}
-                      label="Position"
-                      value={selectedInterview.jobTitle}
-                    />
-                    <InfoItem
-                      icon={ClipboardCheck}
-                      label="Interview Round"
-                      value={selectedInterview.round}
-                    />
-                    <InfoItem
-                      icon={CalendarDays}
-                      label="Interview Date"
-                      value={formatDate(selectedInterview.date)}
-                    />
-                    <InfoItem
-                      icon={CheckCircle2}
-                      label="Interview Status"
-                      value={normalizeInterviewStatus(
-                        selectedInterview.status,
-                      ).replace(/_/g, " ")}
-                    />
-                  </div>
+                <div>
+                  <h3 className="mb-3 font-semibold text-slate-800">
+                    Your Evaluation Scores
+                  </h3>
 
-                  <div>
-                    <h3 className="mb-3 font-semibold text-slate-800">
-                      Your Evaluation Scores
-                    </h3>
-
-                    {selectedCriteria.length === 0 ? (
-                      <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">
-                        No criteria are configured for this interview round.
-                      </p>
-                    ) : (
-                      selectedCriteria.map((criterion) => (
-                        <div
-                          key={criterion.key}
-                          className="flex items-center justify-between gap-4 border-b border-slate-100 py-3"
-                        >
+                  {selectedCriteria.length === 0 ? (
+                    <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-700">
+                      No criteria are configured for this interview round.
+                    </p>
+                  ) : (
+                    selectedCriteria.map((criterion) => (
+                      <div
+                        key={criterion.key}
+                        className="flex items-center justify-between gap-4 border-b border-slate-100 py-3"
+                      >
+                        <div>
                           <span className="text-sm text-slate-600">
                             {criterion.label}
                           </span>
-                          <span className="flex items-center gap-1 font-semibold">
-                            <Star size={15} className="text-amber-500" />
-                            {form.criteriaScores?.[criterion.key] || 0}/5
-                          </span>
+                          {criterion.description && (
+                            <p className="mt-1 text-xs text-slate-400">
+                              {criterion.description}
+                            </p>
+                          )}
                         </div>
-                      ))
-                    )}
-                  </div>
 
-                  <div>
-                    <h3 className="mb-2 flex items-center gap-2 font-semibold">
-                      <MessageSquare size={16} />
-                      Candidate Strengths
-                    </h3>
-                    <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-                      {form.strengths || "No strengths provided."}
-                    </p>
-                  </div>
-
-                  <div>
-                    <h3 className="mb-2 flex items-center gap-2 font-semibold">
-                      <MessageSquare size={16} />
-                      Areas for Improvement
-                    </h3>
-                    <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-                      {form.areasForImprovement ||
-                        "No areas for improvement provided."}
-                    </p>
-                  </div>
-
-                  <div>
-                    <h3 className="mb-2 flex items-center gap-2 font-semibold">
-                      <MessageSquare size={16} />
-                      Interview Feedback
-                    </h3>
-                    <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-                      {form.feedback || "No feedback provided."}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 p-4">
-                    <p className="text-sm text-slate-500">
-                      Your Recommendation
-                    </p>
-                    <p className="mt-1 font-semibold">
-                      {formatRecommendation(form.recommendation)}
-                    </p>
-
-                    <p className="mt-3 text-sm text-slate-500">Average score</p>
-                    <p className="mt-1 text-xl font-bold text-primary-600">
-                      {Number(selectedEvaluation.averageScore ?? 0).toFixed(2)}
-                      /5
-                    </p>
-                  </div>
-
+                        <span className="flex shrink-0 items-center gap-1 font-semibold">
+                          <Star size={15} className="text-amber-500" />
+                          {form.criteriaScores?.[criterion.key] || 0}/5
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
-              ) : (
-                <form
-                  id="evaluation-form"
-                  onSubmit={saveEvaluation}
-                  className="space-y-6"
-                >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <InfoItem
-                      icon={UserRound}
-                      label="Candidate"
-                      value={selectedInterview.candidateName}
-                    />
-                    <InfoItem
-                      icon={BriefcaseBusiness}
-                      label="Position"
-                      value={selectedInterview.jobTitle}
-                    />
-                    <InfoItem
-                      icon={ClipboardCheck}
-                      label="Interview Round"
-                      value={selectedInterview.round}
-                    />
-                    <InfoItem
-                      icon={CalendarDays}
-                      label="Interview Date"
-                      value={formatDate(selectedInterview.date)}
-                    />
-                    <InfoItem
-                      icon={CheckCircle2}
-                      label="Interview Status"
-                      value={normalizeInterviewStatus(
-                        selectedInterview.status,
-                      ).replace(/_/g, " ")}
-                    />
+
+                <div>
+                  <h3 className="mb-2 flex items-center gap-2 font-semibold">
+                    <MessageSquare size={16} />
+                    Candidate Strengths
+                  </h3>
+                  <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+                    {form.strengths || "No strengths provided."}
+                  </p>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 flex items-center gap-2 font-semibold">
+                    <MessageSquare size={16} />
+                    Areas for Improvement
+                  </h3>
+                  <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+                    {form.areasForImprovement ||
+                      "No areas for improvement provided."}
+                  </p>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 flex items-center gap-2 font-semibold">
+                    <MessageSquare size={16} />
+                    Interview Feedback
+                  </h3>
+                  <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+                    {form.feedback || "No feedback provided."}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="text-sm text-slate-500">
+                    Your Recommendation
+                  </p>
+                  <p className="mt-1 font-semibold">
+                    {formatRecommendation(form.recommendation)}
+                  </p>
+
+                  <p className="mt-3 text-sm text-slate-500">
+                    Average score
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-primary-600">
+                    {Number(selectedEvaluation.averageScore ?? 0).toFixed(2)}
+                    /5
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <form
+                id="evaluation-form"
+                onSubmit={saveEvaluation}
+                className="space-y-6"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <InfoItem
+                    icon={UserRound}
+                    label="Candidate"
+                    value={selectedInterview.candidateName}
+                  />
+                  <InfoItem
+                    icon={BriefcaseBusiness}
+                    label="Position"
+                    value={selectedInterview.jobTitle}
+                  />
+                  <InfoItem
+                    icon={ClipboardCheck}
+                    label="Interview Round"
+                    value={selectedInterview.round}
+                  />
+                  <InfoItem
+                    icon={CalendarDays}
+                    label="Interview Date"
+                    value={formatDate(selectedInterview.date)}
+                  />
+                  <InfoItem
+                    icon={CheckCircle2}
+                    label="Interview Status"
+                    value={normalizeInterviewStatus(
+                      selectedInterview.status,
+                    ).replace(/_/g, " ")}
+                  />
+                </div>
+
+                {normalizeInterviewStatus(selectedInterview.status) !==
+                  "COMPLETED" && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                    Mark this interview as completed after its scheduled date
+                    and time before submitting an evaluation.
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-3">
+                    <h3 className="font-bold text-slate-800">
+                      {selectedInterview.round} Criteria
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Give each required criterion a score from 1 (lowest) to
+                      5 (highest).
+                    </p>
                   </div>
 
-                  {normalizeInterviewStatus(selectedInterview.status) !==
-                    "COMPLETED" && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                      Mark this interview as completed after its scheduled date
-                      and time before submitting an evaluation.
+                  {selectedCriteria.length === 0 ? (
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                      No evaluation criteria were found for this interview
+                      round. Check the template assigned to this vacancy.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {selectedCriteria.map((criterion) => (
+                        <fieldset key={criterion.key}>
+                          <div className="mb-2 flex items-start justify-between gap-3">
+                            <div>
+                              <legend className="text-sm font-medium text-slate-700">
+                                {criterion.label}
+                                {criterion.required && (
+                                  <span className="ml-1 text-red-500">*</span>
+                                )}
+                              </legend>
+
+                              {criterion.description && (
+                                <p className="mt-1 text-xs text-slate-500">
+                                  {criterion.description}
+                                </p>
+                              )}
+
+                              {!criterion.required && (
+                                <p className="mt-1 text-xs text-slate-400">
+                                  Optional criterion
+                                </p>
+                              )}
+                            </div>
+
+                            <span className="shrink-0 text-xs text-slate-500">
+                              {form.criteriaScores?.[criterion.key] || 0}/5
+                            </span>
+                          </div>
+
+                          <div className="flex gap-2">
+                            {[1, 2, 3, 4, 5].map((score) => (
+                              <button
+                                key={score}
+                                type="button"
+                                aria-label={`${criterion.label}: ${score} out of 5`}
+                                aria-pressed={
+                                  form.criteriaScores?.[criterion.key] ===
+                                  score
+                                }
+                                onClick={() =>
+                                  updateScore(criterion.key, score)
+                                }
+                                className={`flex h-10 flex-1 items-center justify-center gap-1 rounded-lg border text-sm font-semibold ${
+                                  form.criteriaScores?.[criterion.key] ===
+                                  score
+                                    ? "border-primary-600 bg-primary-600 text-white"
+                                    : "border-slate-200 text-slate-600 hover:border-primary-300 hover:bg-primary-50"
+                                }`}
+                              >
+                                <Star size={13} />
+                                {score}
+                              </button>
+                            ))}
+                          </div>
+                        </fieldset>
+                      ))}
                     </div>
                   )}
 
-                  <div>
-                    <div className="mb-3">
-                      <h3 className="font-bold text-slate-800">
-                        {selectedInterview.round} Criteria
-                      </h3>
-                      <p className="mt-1 text-sm text-slate-500">
-                        Give each criterion a score from 1 (lowest) to 5
-                        (highest).
-                      </p>
+                  <div className="mt-4 rounded-xl bg-primary-50 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-primary-800">
+                        Current Average
+                      </span>
+                      <span className="text-lg font-bold text-primary-700">
+                        {currentAverage.toFixed(2)}/5
+                      </span>
                     </div>
-
-                    {selectedCriteria.length !== 6 ? (
-                      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                        This interview round is not recognised. Please check the
-                        interview round value returned by the backend.
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        {selectedCriteria.map((criterion) => (
-                          <fieldset key={criterion.key}>
-                            <div className="mb-2 flex items-center justify-between gap-3">
-                              <legend className="text-sm font-medium text-slate-700">
-                                {criterion.label}
-                              </legend>
-                              <span className="text-xs text-slate-500">
-                                {form.criteriaScores?.[criterion.key] || 0}/5
-                              </span>
-                            </div>
-
-                            <div className="flex gap-2">
-                              {[1, 2, 3, 4, 5].map((score) => (
-                                <button
-                                  key={score}
-                                  type="button"
-                                  aria-label={`${criterion.label}: ${score} out of 5`}
-                                  aria-pressed={
-                                    form.criteriaScores?.[criterion.key] ===
-                                    score
-                                  }
-                                  onClick={() =>
-                                    updateScore(criterion.key, score)
-                                  }
-                                  className={`flex h-10 flex-1 items-center justify-center gap-1 rounded-lg border text-sm font-semibold ${
-                                    form.criteriaScores?.[criterion.key] ===
-                                    score
-                                      ? "border-primary-600 bg-primary-600 text-white"
-                                      : "border-slate-200 text-slate-600 hover:border-primary-300 hover:bg-primary-50"
-                                  }`}
-                                >
-                                  <Star size={13} />
-                                  {score}
-                                </button>
-                              ))}
-                            </div>
-                          </fieldset>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-4 rounded-xl bg-primary-50 p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-primary-800">
-                          Current Average
-                        </span>
-                        <span className="text-lg font-bold text-primary-700">
-                          {currentAverage.toFixed(2)}/5
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-primary-600">
-                        The average is calculated from the six criteria for this
-                        interview round.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="evaluation-strengths"
-                      className="mb-2 block text-sm font-semibold text-slate-700"
-                    >
-                      Candidate Strengths
-                    </label>
-                    <textarea
-                      id="evaluation-strengths"
-                      rows={3}
-                      required
-                      maxLength={3000}
-                      value={form.strengths}
-                      onChange={(event) =>
-                        setForm((previous) => ({
-                          ...previous,
-                          strengths: event.target.value,
-                        }))
-                      }
-                      placeholder="Describe the candidate's strengths demonstrated during the interview..."
-                      className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-                    />
-                    <p className="mt-1 text-right text-xs text-slate-400">
-                      {form.strengths.length}/3000 characters
+                    <p className="mt-1 text-xs text-primary-600">
+                      Average calculated from the criteria that have been
+                      scored ({scoredCriteria.length} of{" "}
+                      {selectedCriteria.length}).
                     </p>
                   </div>
+                </div>
 
-                  <div>
-                    <label
-                      htmlFor="evaluation-improvements"
-                      className="mb-2 block text-sm font-semibold text-slate-700"
-                    >
-                      Areas for Improvement
-                    </label>
-                    <textarea
-                      id="evaluation-improvements"
-                      rows={3}
-                      maxLength={3000}
-                      value={form.areasForImprovement}
-                      onChange={(event) =>
-                        setForm((previous) => ({
-                          ...previous,
-                          areasForImprovement: event.target.value,
-                        }))
-                      }
-                      placeholder="Describe areas where the candidate could improve..."
-                      className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-                    />
-                    <p className="mt-1 text-right text-xs text-slate-400">
-                      {form.areasForImprovement.length}/3000 characters
-                    </p>
-                  </div>
+                <div>
+                  <label
+                    htmlFor="evaluation-strengths"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Candidate Strengths
+                  </label>
+                  <textarea
+                    id="evaluation-strengths"
+                    rows={3}
+                    required
+                    maxLength={3000}
+                    value={form.strengths}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        strengths: event.target.value,
+                      }))
+                    }
+                    placeholder="Describe the candidate's strengths demonstrated during the interview..."
+                    className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                  />
+                  <p className="mt-1 text-right text-xs text-slate-400">
+                    {form.strengths.length}/3000 characters
+                  </p>
+                </div>
 
-                  <div>
-                    <label
-                      htmlFor="evaluation-feedback"
-                      className="mb-2 block text-sm font-semibold text-slate-700"
-                    >
-                      Interview Feedback
-                    </label>
-                    <textarea
-                      id="evaluation-feedback"
-                      rows={4}
-                      required
-                      maxLength={5000}
-                      value={form.feedback}
-                      onChange={(event) =>
-                        setForm((previous) => ({
-                          ...previous,
-                          feedback: event.target.value,
-                        }))
-                      }
-                      placeholder="Enter interview observations and feedback..."
-                      className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-                    />
-                    <p className="mt-1 text-right text-xs text-slate-400">
-                      {form.feedback.length}/5000 characters
-                    </p>
-                  </div>
+                <div>
+                  <label
+                    htmlFor="evaluation-improvements"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Areas for Improvement
+                  </label>
+                  <textarea
+                    id="evaluation-improvements"
+                    rows={3}
+                    maxLength={3000}
+                    value={form.areasForImprovement}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        areasForImprovement: event.target.value,
+                      }))
+                    }
+                    placeholder="Describe areas where the candidate could improve..."
+                    className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                  />
+                  <p className="mt-1 text-right text-xs text-slate-400">
+                    {form.areasForImprovement.length}/3000 characters
+                  </p>
+                </div>
 
-                  <div>
-                    <label
-                      htmlFor="evaluation-recommendation"
-                      className="mb-2 block text-sm font-semibold text-slate-700"
-                    >
-                      Recommendation
-                    </label>
-                    <select
-                      id="evaluation-recommendation"
-                      required
-                      value={form.recommendation}
-                      onChange={(event) =>
-                        setForm((previous) => ({
-                          ...previous,
-                          recommendation: event.target.value,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400"
-                    >
-                      <option value="" disabled>
-                        Select recommendation
+                <div>
+                  <label
+                    htmlFor="evaluation-feedback"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Interview Feedback
+                  </label>
+                  <textarea
+                    id="evaluation-feedback"
+                    rows={4}
+                    required
+                    maxLength={5000}
+                    value={form.feedback}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        feedback: event.target.value,
+                      }))
+                    }
+                    placeholder="Enter interview observations and feedback..."
+                    className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                  />
+                  <p className="mt-1 text-right text-xs text-slate-400">
+                    {form.feedback.length}/5000 characters
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="evaluation-recommendation"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    Recommendation
+                  </label>
+                  <select
+                    id="evaluation-recommendation"
+                    required
+                    value={form.recommendation}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        recommendation: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-primary-400"
+                  >
+                    <option value="" disabled>
+                      Select recommendation
+                    </option>
+                    {RECOMMENDATIONS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
                       </option>
-                      {RECOMMENDATIONS.map((item) => (
-                        <option key={item.value} value={item.value}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                </form>
-              )}
+                    ))}
+                  </select>
+                </div>
+              </form>
+            )}
           </RecruitmentModal>
         )}
       </div>

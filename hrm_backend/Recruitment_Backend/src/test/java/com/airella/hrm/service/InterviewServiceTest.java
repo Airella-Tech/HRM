@@ -9,9 +9,16 @@ import com.airella.hrm.exception.ResourceNotFoundException;
 import com.airella.hrm.model.Interview;
 import com.airella.hrm.model.InterviewEvaluatorAssignment;
 import com.airella.hrm.model.InterviewRoundDecision;
+import com.airella.hrm.model.InterviewTemplateRound;
+import com.airella.hrm.model.InterviewTemplateVersion;
+import com.airella.hrm.model.PhysicalLocation;
+import com.airella.hrm.model.VacancyInterviewTemplate;
 import com.airella.hrm.repository.InterviewEvaluatorAssignmentRepository;
 import com.airella.hrm.repository.InterviewRepository;
 import com.airella.hrm.repository.InterviewRoundDecisionRepository;
+import com.airella.hrm.repository.InterviewTemplateRoundRepository;
+import com.airella.hrm.repository.PhysicalLocationRepository;
+import com.airella.hrm.repository.VacancyInterviewTemplateRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +45,7 @@ class InterviewServiceTest {
     private static final String COMPANY_REF = "COMPANY_001";
     private static final Long USER_ID = 100L;
     private static final Long INTERVIEW_ID = 10L;
+    private static final Long TEMPLATE_VERSION_ID = 1L;
 
     @Mock
     private InterviewRepository interviewRepository;
@@ -47,6 +55,9 @@ class InterviewServiceTest {
 
     @Mock
     private InterviewRoundDecisionRepository decisionRepository;
+
+    @Mock
+    private PhysicalLocationRepository physicalLocationRepository;
 
     @Mock
     private EmployeeDirectory employeeDirectory;
@@ -68,6 +79,18 @@ class InterviewServiceTest {
 
     @Mock
     private RecruitmentNotificationService notificationService;
+
+    @Mock
+    private InterviewerLeaveValidationService interviewerLeaveValidationService;
+
+    @Mock
+    private VacancyInterviewTemplateRepository vacancyTemplateRepository;
+
+    @Mock
+    private InterviewTemplateRoundRepository templateRoundRepository;
+
+    @Mock
+    private InterviewTemplateVersion templateVersion;
 
     @InjectMocks
     private InterviewService interviewService;
@@ -104,46 +127,133 @@ class InterviewServiceTest {
         lenient().when(permissionService.currentUserId())
                 .thenReturn(USER_ID);
 
-        lenient().when(assignmentRepository.findByCompanyIdAndInterviewId(
-                anyLong(),
-                anyLong()
-        )).thenReturn(List.of());
+        // Configure the default assigned interview template.
+        lenient().when(templateVersion.getId())
+                .thenReturn(TEMPLATE_VERSION_ID);
 
-        lenient().when(employeeDirectory.findByCompanyRef(anyString()))
-                .thenReturn(List.of());
+        VacancyInterviewTemplate vacancyAssignment =
+                new VacancyInterviewTemplate();
 
-        lenient().when(interviewRepository.save(any(Interview.class)))
-                .thenAnswer(invocation -> {
-                    Interview interview = invocation.getArgument(0);
+        vacancyAssignment.setCompanyId(COMPANY_ID);
+        vacancyAssignment.setVacancyId(20L);
+        vacancyAssignment.setTemplateVersion(templateVersion);
+        vacancyAssignment.setAssignedBy(USER_ID);
 
-                    if (interview.getId() == null) {
-                        interview.setId(INTERVIEW_ID);
-                    }
+        lenient().when(
+                vacancyTemplateRepository.findByCompanyIdAndVacancyId(
+                        COMPANY_ID,
+                        20L
+                )
+        ).thenReturn(Optional.of(vacancyAssignment));
 
-                    return interview;
-                });
+        // Default configured interview rounds.
+        lenient().when(
+                templateRoundRepository
+                        .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                                TEMPLATE_VERSION_ID
+                        )
+        ).thenReturn(List.of(
+                createTemplateRound(
+                        "Technical Interview", 1, 60
+                ),
+                createTemplateRound(
+                        "HR Interview", 2, 45
+                ),
+                createTemplateRound(
+                        "Hiring Manager Interview", 3, 60
+                ),
+                createTemplateRound(
+                        "Final Interview", 4, 30
+                )
+        ));
 
-        lenient().when(interviewRepository.findByIdAndCompanyId(
-                anyLong(),
-                anyLong()
-        )).thenAnswer(invocation -> Optional.empty());
-
-        lenient().when(interviewRepository
-                .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
-                        anyLong(),
+        lenient().when(
+                assignmentRepository.findByCompanyIdAndInterviewId(
                         anyLong(),
                         anyLong()
-                )).thenReturn(List.of());
+                )
+        ).thenReturn(List.of());
 
-        lenient().when(interviewRepository
-                .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
+        lenient().when(
+                assignmentRepository.findByCompanyIdAndInterviewIdIn(
+                        anyLong(),
+                        anyCollection()
+                )
+        ).thenReturn(List.of());
+
+        lenient().when(
+                employeeDirectory.findByCompanyRef(anyString())
+        ).thenReturn(List.of());
+
+        lenient().when(
+                interviewRepository.save(any(Interview.class))
+        ).thenAnswer(invocation -> {
+
+            Interview interview = invocation.getArgument(0);
+
+            if (interview.getId() == null) {
+                interview.setId(INTERVIEW_ID);
+            }
+
+            return interview;
+        });
+
+        lenient().when(
+                interviewRepository.findByIdAndCompanyId(
+                        anyLong(),
                         anyLong()
-                )).thenReturn(List.of());
+                )
+        ).thenReturn(Optional.empty());
 
-        lenient().when(assignmentRepository.findByCompanyIdAndEmployeeId(
-                anyLong(),
-                anyLong()
-        )).thenReturn(List.of());
+        lenient().when(
+                interviewRepository
+                        .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
+                                anyLong(),
+                                anyLong(),
+                                anyLong()
+                        )
+        ).thenReturn(List.of());
+
+        lenient().when(
+                interviewRepository
+                        .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
+                                anyLong()
+                        )
+        ).thenReturn(List.of());
+
+        lenient().when(
+                interviewRepository
+                        .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                                anyLong(),
+                                any(LocalDate.class),
+                                any(LocalDate.class)
+                        )
+        ).thenReturn(List.of());
+
+        lenient().when(
+                interviewRepository
+                        .findByCompanyIdAndPhysicalLocation_IdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                                anyLong(),
+                                anyLong(),
+                                any(LocalDate.class),
+                                any(LocalDate.class)
+                        )
+        ).thenReturn(List.of());
+
+        lenient().when(
+                assignmentRepository.findByCompanyIdAndEmployeeId(
+                        anyLong(),
+                        anyLong()
+                )
+        ).thenReturn(List.of());
+
+        lenient().doNothing()
+                .when(interviewerLeaveValidationService)
+                .validateNoApprovedLeave(
+                        anyList(),
+                        eq(COMPANY_ID),
+                        any(LocalDate.class)
+                );
     }
 
     // ------------------------------------------------------------
@@ -152,11 +262,6 @@ class InterviewServiceTest {
 
     @Test
     void createShouldCreateInterviewSuccessfully() {
-
-        when(assignmentRepository.findByCompanyIdAndInterviewId(
-                COMPANY_ID,
-                INTERVIEW_ID
-        )).thenReturn(List.of());
 
         InterviewDTO result = interviewService.create(validRequest);
 
@@ -332,8 +437,25 @@ class InterviewServiceTest {
                 .save(any(Interview.class));
     }
 
+    @Test
+    void createShouldRejectWhenNoTemplateIsAssignedToVacancy() {
+
+        when(vacancyTemplateRepository.findByCompanyIdAndVacancyId(
+                COMPANY_ID,
+                20L
+        )).thenReturn(Optional.empty());
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(validRequest)
+        );
+
+        verify(interviewRepository, never())
+                .save(any(Interview.class));
+    }
+
     // ------------------------------------------------------------
-    // INTERVIEW ROUND PROGRESSION
+    // TEMPLATE ROUND PROGRESSION
     // ------------------------------------------------------------
 
     @Test
@@ -363,6 +485,8 @@ class InterviewServiceTest {
         Interview previousInterview = createInterview(
                 1L, "Technical Interview", "Scheduled"
         );
+
+        previousInterview.setTemplateVersion(templateVersion);
 
         when(interviewRepository
                 .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
@@ -394,10 +518,16 @@ class InterviewServiceTest {
                 1L, "Technical Interview", "Completed"
         );
 
+        previousInterview.setTemplateVersion(templateVersion);
+
         when(interviewRepository
                 .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID, 10L, 20L
                 )).thenReturn(List.of(previousInterview));
+
+        when(interviewEvaluationService
+                .hasAllAssignedEvaluationsSubmitted(1L))
+                .thenReturn(true);
 
         when(decisionRepository
                 .existsByCompanyIdAndInterviewIdAndDecision(
@@ -426,10 +556,16 @@ class InterviewServiceTest {
                 1L, "Technical Interview", "Completed"
         );
 
+        previousInterview.setTemplateVersion(templateVersion);
+
         when(interviewRepository
                 .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID, 10L, 20L
                 )).thenReturn(List.of(previousInterview));
+
+        when(interviewEvaluationService
+                .hasAllAssignedEvaluationsSubmitted(1L))
+                .thenReturn(true);
 
         when(decisionRepository
                 .existsByCompanyIdAndInterviewIdAndDecision(
@@ -449,6 +585,7 @@ class InterviewServiceTest {
 
         assertNotNull(result);
         assertEquals("HR Interview", result.interviewRound());
+        assertEquals(45, result.durationMinutes());
     }
 
     @Test
@@ -480,6 +617,52 @@ class InterviewServiceTest {
         assertThrows(
                 BusinessException.class,
                 () -> interviewService.create(request)
+        );
+    }
+
+    @Test
+    void createShouldRejectWhenTemplateHasNoConfiguredRounds() {
+
+        when(templateRoundRepository
+                .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                        TEMPLATE_VERSION_ID
+                )).thenReturn(List.of());
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(validRequest)
+        );
+    }
+
+    @Test
+    void createShouldRejectRoundNotIncludedInAssignedTemplate() {
+
+        InterviewRequestDTO request = createRequest(
+                10L, "Test Candidate", "candidate@example.com", 20L,
+                "Software Engineer", "Finance Interview",
+                LocalDate.now().plusDays(2), LocalTime.of(10, 0),
+                60, null, "Online", null, null, null, null
+        );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(request)
+        );
+    }
+
+    @Test
+    void createShouldRejectInvalidConfiguredRoundDuration() {
+
+        when(templateRoundRepository
+                .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                        TEMPLATE_VERSION_ID
+                )).thenReturn(List.of(
+                createTemplateRound("Technical Interview", 1, 0)
+        ));
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(validRequest)
         );
     }
 
@@ -843,9 +1026,22 @@ class InterviewServiceTest {
         interview.setInterviewDate(LocalDate.now().minusDays(1));
         interview.setInterviewTime(LocalTime.of(10, 0));
 
+        InterviewEvaluatorAssignment assignment =
+                new InterviewEvaluatorAssignment(
+                        COMPANY_ID,
+                        INTERVIEW_ID,
+                        101L,
+                        USER_ID
+                );
+
         when(interviewRepository.findByIdAndCompanyId(
                 INTERVIEW_ID, COMPANY_ID
         )).thenReturn(Optional.of(interview));
+
+        when(assignmentRepository.findByCompanyIdAndInterviewId(
+                COMPANY_ID,
+                INTERVIEW_ID
+        )).thenReturn(List.of(assignment));
 
         InterviewDTO result =
                 interviewService.updateStatus(INTERVIEW_ID, "Completed");
@@ -913,6 +1109,32 @@ class InterviewServiceTest {
         when(interviewRepository.findByIdAndCompanyId(
                 INTERVIEW_ID, COMPANY_ID
         )).thenReturn(Optional.of(interview));
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.updateStatus(
+                        INTERVIEW_ID, "Completed"
+                )
+        );
+    }
+
+    @Test
+    void updateStatusShouldRejectCompletionWithoutInterviewerAssignment() {
+
+        Interview interview = createInterview(
+                INTERVIEW_ID, "Technical Interview", "Scheduled"
+        );
+
+        interview.setInterviewDate(LocalDate.now().minusDays(1));
+
+        when(interviewRepository.findByIdAndCompanyId(
+                INTERVIEW_ID, COMPANY_ID
+        )).thenReturn(Optional.of(interview));
+
+        when(assignmentRepository.findByCompanyIdAndInterviewId(
+                COMPANY_ID,
+                INTERVIEW_ID
+        )).thenReturn(List.of());
 
         assertThrows(
                 BusinessException.class,
@@ -1123,9 +1345,6 @@ class InterviewServiceTest {
                 INTERVIEW_ID, COMPANY_ID
         )).thenReturn(Optional.of(interview));
 
-        // Duplicate IDs are rejected before employee lookup.
-        // Therefore, do not add an employeeDirectory stub here.
-
         assertThrows(
                 BusinessException.class,
                 () -> interviewService.assignInterviewers(
@@ -1167,7 +1386,7 @@ class InterviewServiceTest {
     }
 
     @Test
-    void assignInterviewersShouldRejectCompletedInterview() {
+    void assignInterviewersShouldRejectCompletedInterviewWithDecision() {
 
         Interview interview = createInterview(
                 INTERVIEW_ID, "Technical Interview", "Completed"
@@ -1176,6 +1395,11 @@ class InterviewServiceTest {
         when(interviewRepository.findByIdAndCompanyId(
                 INTERVIEW_ID, COMPANY_ID
         )).thenReturn(Optional.of(interview));
+
+        when(decisionRepository.findByCompanyIdAndInterviewId(
+                COMPANY_ID,
+                INTERVIEW_ID
+        )).thenReturn(Optional.of(new InterviewRoundDecision()));
 
         assertThrows(
                 BusinessException.class,
@@ -1274,6 +1498,43 @@ class InterviewServiceTest {
 
         verify(notificationService, never())
                 .interviewerAssigned(any(), anySet());
+    }
+
+    @Test
+    void assignInterviewersShouldRejectInterviewerWithApprovedLeave() {
+
+        Interview interview = createInterview(
+                INTERVIEW_ID, "Technical Interview", "Scheduled"
+        );
+
+        UserSummaryDTO interviewer =
+                createUser(101L, "Interviewer One");
+
+        when(interviewRepository.findByIdAndCompanyId(
+                INTERVIEW_ID, COMPANY_ID
+        )).thenReturn(Optional.of(interview));
+
+        when(employeeDirectory.findByCompanyRef(COMPANY_REF))
+                .thenReturn(List.of(interviewer));
+
+        doThrow(new BusinessException("Selected interviewer has approved leave"))
+                .when(interviewerLeaveValidationService)
+                .validateNoApprovedLeave(
+                        eq(List.of(101L)),
+                        eq(COMPANY_ID),
+                        any(LocalDate.class)
+                );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.assignInterviewers(
+                        INTERVIEW_ID,
+                        List.of(101L)
+                )
+        );
+
+        verify(assignmentRepository, never())
+                .save(any(InterviewEvaluatorAssignment.class));
     }
 
     // ------------------------------------------------------------
@@ -1443,7 +1704,6 @@ class InterviewServiceTest {
         );
     }
 
-
     // ------------------------------------------------------------
     // INTERVIEWER SCHEDULING CONFLICT VALIDATION
     // ------------------------------------------------------------
@@ -1457,6 +1717,7 @@ class InterviewServiceTest {
         Interview existingInterview = createInterview(
                 20L, "Technical Interview", "Scheduled"
         );
+
         existingInterview.setInterviewDate(interviewDate);
         existingInterview.setInterviewTime(LocalTime.of(10, 0));
         existingInterview.setDurationMinutes(60);
@@ -1470,12 +1731,15 @@ class InterviewServiceTest {
                 createUser(interviewerId, "Interviewer One");
 
         when(interviewRepository
-                .findByCompanyIdAndInterviewDateOrderByInterviewTimeAsc(
-                        COMPANY_ID, interviewDate
+                .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
                 )).thenReturn(List.of(existingInterview));
 
-        when(assignmentRepository.findByCompanyIdAndInterviewId(
-                COMPANY_ID, 20L
+        when(assignmentRepository.findByCompanyIdAndInterviewIdIn(
+                eq(COMPANY_ID),
+                anyCollection()
         )).thenReturn(List.of(existingAssignment));
 
         when(employeeDirectory.findByCompanyRef(COMPANY_REF))
@@ -1507,6 +1771,7 @@ class InterviewServiceTest {
         Interview existingInterview = createInterview(
                 20L, "Technical Interview", "Scheduled"
         );
+
         existingInterview.setInterviewDate(interviewDate);
         existingInterview.setInterviewTime(LocalTime.of(10, 0));
         existingInterview.setDurationMinutes(60);
@@ -1520,12 +1785,15 @@ class InterviewServiceTest {
                 createUser(interviewerId, "Interviewer One");
 
         when(interviewRepository
-                .findByCompanyIdAndInterviewDateOrderByInterviewTimeAsc(
-                        COMPANY_ID, interviewDate
+                .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
                 )).thenReturn(List.of(existingInterview));
 
-        when(assignmentRepository.findByCompanyIdAndInterviewId(
-                COMPANY_ID, 20L
+        when(assignmentRepository.findByCompanyIdAndInterviewIdIn(
+                eq(COMPANY_ID),
+                anyCollection()
         )).thenReturn(List.of(existingAssignment));
 
         when(employeeDirectory.findByCompanyRef(COMPANY_REF))
@@ -1554,6 +1822,7 @@ class InterviewServiceTest {
         Interview existingInterview = createInterview(
                 20L, "Technical Interview", "Scheduled"
         );
+
         existingInterview.setInterviewDate(interviewDate);
         existingInterview.setInterviewTime(LocalTime.of(10, 0));
         existingInterview.setDurationMinutes(60);
@@ -1567,12 +1836,15 @@ class InterviewServiceTest {
                 createUser(newInterviewerId, "Interviewer Two");
 
         when(interviewRepository
-                .findByCompanyIdAndInterviewDateOrderByInterviewTimeAsc(
-                        COMPANY_ID, interviewDate
+                .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
                 )).thenReturn(List.of(existingInterview));
 
-        when(assignmentRepository.findByCompanyIdAndInterviewId(
-                COMPANY_ID, 20L
+        when(assignmentRepository.findByCompanyIdAndInterviewIdIn(
+                eq(COMPANY_ID),
+                anyCollection()
         )).thenReturn(List.of(existingAssignment));
 
         when(employeeDirectory.findByCompanyRef(COMPANY_REF))
@@ -1591,6 +1863,246 @@ class InterviewServiceTest {
         );
     }
 
+    // ------------------------------------------------------------
+    // CANDIDATE SCHEDULING CONFLICT VALIDATION
+    // ------------------------------------------------------------
+
+    @Test
+    void createShouldRejectOverlappingInterviewForSameCandidate() {
+
+        LocalDate interviewDate = LocalDate.now().plusDays(2);
+
+        Interview existingInterview = createInterview(
+                20L, "Technical Interview", "Scheduled"
+        );
+
+        existingInterview.setInterviewDate(interviewDate);
+        existingInterview.setInterviewTime(LocalTime.of(10, 0));
+        existingInterview.setDurationMinutes(60);
+
+        when(interviewRepository
+                .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
+                )).thenReturn(List.of(existingInterview));
+
+        InterviewRequestDTO request = createRequest(
+                10L,
+                "Test Candidate",
+                "candidate@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                interviewDate,
+                LocalTime.of(10, 30),
+                60,
+                null,
+                "Online",
+                null,
+                null,
+                null,
+                null
+        );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(request)
+        );
+
+        verify(interviewRepository, never())
+                .save(any(Interview.class));
+    }
+
+    @Test
+    void createShouldAllowBackToBackInterviewsForSameCandidate() {
+
+        LocalDate interviewDate = LocalDate.now().plusDays(2);
+
+        Interview existingInterview = createInterview(
+                20L, "Technical Interview", "Scheduled"
+        );
+
+        existingInterview.setInterviewDate(interviewDate);
+        existingInterview.setInterviewTime(LocalTime.of(10, 0));
+        existingInterview.setDurationMinutes(60);
+
+        when(interviewRepository
+                .findByCompanyIdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
+                )).thenReturn(List.of(existingInterview));
+
+        InterviewRequestDTO request = createRequest(
+                10L,
+                "Test Candidate",
+                "candidate@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                interviewDate,
+                LocalTime.of(11, 0),
+                60,
+                null,
+                "Online",
+                null,
+                null,
+                null,
+                null
+        );
+
+        assertDoesNotThrow(
+                () -> interviewService.create(request)
+        );
+    }
+
+    // ------------------------------------------------------------
+    // PHYSICAL LOCATION VALIDATION
+    // ------------------------------------------------------------
+
+    @Test
+    void createShouldRejectPhysicalInterviewWithoutLocationId() {
+
+        InterviewRequestDTO request = createRequestWithPhysicalLocation(
+                10L,
+                "Test Candidate",
+                "candidate@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                LocalDate.now().plusDays(2),
+                LocalTime.of(10, 0),
+                60,
+                "Physical",
+                null
+        );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(request)
+        );
+    }
+
+    @Test
+    void createShouldRejectPhysicalInterviewWhenLocationDoesNotExist() {
+
+        when(physicalLocationRepository.findByIdAndCompanyId(
+                50L,
+                COMPANY_ID
+        )).thenReturn(Optional.empty());
+
+        InterviewRequestDTO request = createRequestWithPhysicalLocation(
+                10L,
+                "Test Candidate",
+                "candidate@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                LocalDate.now().plusDays(2),
+                LocalTime.of(10, 0),
+                60,
+                "Physical",
+                50L
+        );
+
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> interviewService.create(request)
+        );
+    }
+
+    @Test
+    void createShouldRejectInactivePhysicalLocation() {
+
+        PhysicalLocation location = mock(PhysicalLocation.class);
+
+        // Only the status is required to test an inactive location.
+        when(location.getStatus()).thenReturn("Inactive");
+
+        when(physicalLocationRepository.findByIdAndCompanyId(
+                50L,
+                COMPANY_ID
+        )).thenReturn(Optional.of(location));
+
+        InterviewRequestDTO request = createRequestWithPhysicalLocation(
+                10L,
+                "Test Candidate",
+                "candidate@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                LocalDate.now().plusDays(2),
+                LocalTime.of(10, 0),
+                60,
+                "Physical",
+                50L
+        );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(request)
+        );
+    }
+
+    @Test
+    void createShouldRejectOverlappingPhysicalRoomBooking() {
+
+        LocalDate interviewDate = LocalDate.now().plusDays(2);
+
+        PhysicalLocation location = mock(PhysicalLocation.class);
+
+        when(location.getId()).thenReturn(50L);
+        when(location.getName()).thenReturn("Meeting Room A");
+        when(location.getStatus()).thenReturn("Active");
+        when(location.getBuilding()).thenReturn("Main Building");
+        when(location.getRoomNumber()).thenReturn("101");
+
+        when(physicalLocationRepository.findByIdAndCompanyId(
+                50L,
+                COMPANY_ID
+        )).thenReturn(Optional.of(location));
+
+        Interview existingInterview = createInterview(
+                20L, "Technical Interview", "Scheduled"
+        );
+
+        existingInterview.setInterviewType("Physical");
+        existingInterview.setPhysicalLocation(location);
+        existingInterview.setInterviewDate(interviewDate);
+        existingInterview.setInterviewTime(LocalTime.of(10, 0));
+        existingInterview.setDurationMinutes(60);
+
+        when(interviewRepository
+                .findByCompanyIdAndPhysicalLocation_IdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                        eq(COMPANY_ID),
+                        eq(50L),
+                        any(LocalDate.class),
+                        any(LocalDate.class)
+                )).thenReturn(List.of(existingInterview));
+
+        InterviewRequestDTO request = createRequestWithPhysicalLocation(
+                11L,
+                "Another Candidate",
+                "another@example.com",
+                20L,
+                "Software Engineer",
+                "Technical Interview",
+                interviewDate,
+                LocalTime.of(10, 30),
+                60,
+                "Physical",
+                50L
+        );
+
+        assertThrows(
+                BusinessException.class,
+                () -> interviewService.create(request)
+        );
+
+        verify(interviewRepository, never())
+                .save(any(Interview.class));
+    }
 
     // ------------------------------------------------------------
     // HELPER METHODS
@@ -1633,6 +2145,21 @@ class InterviewServiceTest {
         return user;
     }
 
+    private InterviewTemplateRound createTemplateRound(
+            String roundName,
+            Integer order,
+            Integer duration) {
+
+        InterviewTemplateRound round = new InterviewTemplateRound();
+
+        round.setTemplateVersion(templateVersion);
+        round.setRoundName(roundName);
+        round.setRoundOrder(order);
+        round.setDurationMinutes(duration);
+
+        return round;
+    }
+
     private InterviewRequestDTO createRequest(
             Long applicationId,
             String candidateName,
@@ -1666,6 +2193,39 @@ class InterviewServiceTest {
                 location,
                 notes,
                 interviewerIds
+        );
+    }
+
+    private InterviewRequestDTO createRequestWithPhysicalLocation(
+            Long applicationId,
+            String candidateName,
+            String candidateEmail,
+            Long vacancyId,
+            String vacancyTitle,
+            String interviewRound,
+            LocalDate interviewDate,
+            LocalTime interviewTime,
+            Integer durationMinutes,
+            String interviewType,
+            Long physicalLocationId) {
+
+        return new InterviewRequestDTO(
+                applicationId,
+                candidateName,
+                candidateEmail,
+                vacancyId,
+                vacancyTitle,
+                interviewRound,
+                interviewDate,
+                interviewTime,
+                durationMinutes,
+                null,
+                interviewType,
+                null,
+                null,
+                null,
+                null,
+                physicalLocationId
         );
     }
 }

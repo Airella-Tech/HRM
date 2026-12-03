@@ -66,6 +66,24 @@ public class Interview {
     @Column(name = "vacancy_id")
     private Long vacancyId;
 
+    /*
+     * Stores the exact interview template version used
+     * when this interview was scheduled.
+     *
+     * Nullable to preserve legacy interviews that use
+     * the existing fixed interview-round logic.
+     *
+     * Existing interviews will remain linked to their
+     * original template version even if the vacancy's
+     * assigned template is changed later.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "template_version_id",
+            nullable = true
+    )
+    private InterviewTemplateVersion templateVersion;
+
     @Column(name = "vacancy_title", nullable = false, length = 200)
     private String vacancyTitle;
 
@@ -92,6 +110,10 @@ public class Interview {
 
     @Column(name = "location", length = 500)
     private String location;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "physical_location_id")
+    private PhysicalLocation physicalLocation;
 
     @Column(name = "status", nullable = false, length = 30)
     private String status = "Scheduled";

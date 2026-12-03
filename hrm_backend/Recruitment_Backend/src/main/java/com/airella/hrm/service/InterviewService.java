@@ -9,9 +9,16 @@ import com.airella.hrm.exception.ResourceNotFoundException;
 import com.airella.hrm.model.Interview;
 import com.airella.hrm.model.InterviewEvaluatorAssignment;
 import com.airella.hrm.model.InterviewRoundDecision;
+import com.airella.hrm.model.InterviewTemplateRound;
+import com.airella.hrm.model.InterviewTemplateVersion;
+import com.airella.hrm.model.PhysicalLocation;
+import com.airella.hrm.model.VacancyInterviewTemplate;
 import com.airella.hrm.repository.InterviewEvaluatorAssignmentRepository;
 import com.airella.hrm.repository.InterviewRepository;
 import com.airella.hrm.repository.InterviewRoundDecisionRepository;
+import com.airella.hrm.repository.InterviewTemplateRoundRepository;
+import com.airella.hrm.repository.PhysicalLocationRepository;
+import com.airella.hrm.repository.VacancyInterviewTemplateRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +45,7 @@ public class InterviewService {
     private static final Logger log =
             LoggerFactory.getLogger(InterviewService.class);
 
+    // Original fixed rounds are retained for legacy interviews.
     private static final List<String> INTERVIEW_ROUNDS = List.of(
             "Technical Interview",
             "HR Interview",
@@ -48,6 +56,7 @@ public class InterviewService {
     private final InterviewRepository interviewRepository;
     private final InterviewEvaluatorAssignmentRepository assignmentRepository;
     private final InterviewRoundDecisionRepository decisionRepository;
+    private final PhysicalLocationRepository physicalLocationRepository;
     private final EmployeeDirectory employeeDirectory;
     private final AuthService authService;
     private final PermissionService permissionService;
@@ -55,22 +64,31 @@ public class InterviewService {
     private final InterviewEmailService interviewEmailService;
     private final InterviewEvaluationService interviewEvaluationService;
     private final RecruitmentNotificationService notificationService;
+    private final InterviewerLeaveValidationService interviewerLeaveValidationService;
+
+    private final VacancyInterviewTemplateRepository vacancyTemplateRepository;
+    private final InterviewTemplateRoundRepository templateRoundRepository;
 
     public InterviewService(
             InterviewRepository interviewRepository,
             InterviewEvaluatorAssignmentRepository assignmentRepository,
             InterviewRoundDecisionRepository decisionRepository,
+            PhysicalLocationRepository physicalLocationRepository,
             EmployeeDirectory employeeDirectory,
             AuthService authService,
             PermissionService permissionService,
             AuditService auditService,
             InterviewEmailService interviewEmailService,
             InterviewEvaluationService interviewEvaluationService,
-            RecruitmentNotificationService notificationService) {
+            RecruitmentNotificationService notificationService,
+            InterviewerLeaveValidationService interviewerLeaveValidationService,
+            VacancyInterviewTemplateRepository vacancyTemplateRepository,
+            InterviewTemplateRoundRepository templateRoundRepository) {
 
         this.interviewRepository = interviewRepository;
         this.assignmentRepository = assignmentRepository;
         this.decisionRepository = decisionRepository;
+        this.physicalLocationRepository = physicalLocationRepository;
         this.employeeDirectory = employeeDirectory;
         this.authService = authService;
         this.permissionService = permissionService;
@@ -78,6 +96,9 @@ public class InterviewService {
         this.interviewEmailService = interviewEmailService;
         this.interviewEvaluationService = interviewEvaluationService;
         this.notificationService = notificationService;
+        this.interviewerLeaveValidationService = interviewerLeaveValidationService;
+        this.vacancyTemplateRepository = vacancyTemplateRepository;
+        this.templateRoundRepository = templateRoundRepository;
     }
 
     // ------------------------------------------------------------
@@ -93,6 +114,18 @@ public class InterviewService {
         interview.setCreatedBy(permissionService.currentUserId());
 
         apply(interview, request, companyId);
+
+        // Load the template version currently assigned to this vacancy.
+        // The exact version is stored on the interview so later template
+        // reassignment cannot affect an already scheduled interview.
+        InterviewTemplateVersion templateVersion =
+                getAssignedTemplateVersion(
+                        interview.getVacancyId(),
+                        companyId
+                );
+
+        interview.setTemplateVersion(templateVersion);
+
         validateRoundProgression(interview, companyId);
 
         validateNoInterviewerConflicts(
@@ -101,7 +134,15 @@ public class InterviewService {
                 companyId
         );
 
+        validateNoInterviewerApprovedLeave(
+                interview,
+                request.interviewerIds(),
+                companyId
+        );
+
         validateNoCandidateConflicts(interview, companyId);
+
+        validateNoPhysicalLocationConflicts(interview, companyId);
 
         interview = interviewRepository.save(interview);
 
@@ -120,6 +161,13 @@ public class InterviewService {
             interview = interviewRepository.save(interview);
 
         } catch (Exception exception) {
+            log.error(
+                    "Failed to send interview invitation for interview ID {}: {}",
+                    interview.getId(),
+                    exception.getMessage(),
+                    exception
+            );
+
             interview.setInvitationStatus("Failed");
             interview = interviewRepository.save(interview);
         }
@@ -146,6 +194,19 @@ public class InterviewService {
 
         String originalRound = interview.getInterviewRound();
 
+        // A template-based interview must remain linked to its original
+        // vacancy and template version.
+        if (interview.getTemplateVersion() != null
+                && !Objects.equals(
+                interview.getVacancyId(),
+                request.vacancyId())) {
+
+            throw new BusinessException(
+                    "The vacancy of an interview using a configured template "
+                            + "cannot be changed."
+            );
+        }
+
         Set<Long> oldAssignmentIds =
                 assignmentRepository.findByCompanyIdAndInterviewId(
                                 companyId,
@@ -168,6 +229,11 @@ public class InterviewService {
         String oldMeetingLink = interview.getMeetingLink();
         String oldLocation = interview.getLocation();
 
+        Long oldPhysicalLocationId =
+                interview.getPhysicalLocation() == null
+                        ? null
+                        : interview.getPhysicalLocation().getId();
+
         apply(interview, request, companyId);
 
         if (!Objects.equals(
@@ -180,6 +246,8 @@ public class InterviewService {
             );
         }
 
+        // apply() does not change the stored templateVersion.
+        // Therefore an existing interview continues using its original version.
         validateRoundProgression(interview, companyId);
 
         List<Long> interviewerIdsToCheck;
@@ -208,10 +276,26 @@ public class InterviewService {
                 companyId
         );
 
-        validateNoCandidateConflicts(
+        validateNoInterviewerApprovedLeave(
                 interview,
+                interviewerIdsToCheck,
                 companyId
         );
+
+        validateNoCandidateConflicts(interview, companyId);
+
+        validateNoPhysicalLocationConflicts(interview, companyId);
+
+        Long newPhysicalLocationId =
+                interview.getPhysicalLocation() == null
+                        ? null
+                        : interview.getPhysicalLocation().getId();
+
+        boolean physicalLocationChanged =
+                !Objects.equals(
+                        oldPhysicalLocationId,
+                        newPhysicalLocationId
+                );
 
         boolean invitationDetailsChanged =
                 !Objects.equals(oldCandidateName, interview.getCandidateName())
@@ -224,7 +308,8 @@ public class InterviewService {
                         || !Objects.equals(oldInterviewerName, interview.getInterviewerName())
                         || !Objects.equals(oldInterviewType, interview.getInterviewType())
                         || !Objects.equals(oldMeetingLink, interview.getMeetingLink())
-                        || !Objects.equals(oldLocation, interview.getLocation());
+                        || !Objects.equals(oldLocation, interview.getLocation())
+                        || physicalLocationChanged;
 
         interview = interviewRepository.save(interview);
 
@@ -266,12 +351,469 @@ public class InterviewService {
                 interview = interviewRepository.save(interview);
 
             } catch (Exception exception) {
+                log.error(
+                        "Failed to resend interview invitation for interview ID {}: {}",
+                        interview.getId(),
+                        exception.getMessage(),
+                        exception
+                );
+
                 interview.setInvitationStatus("Failed");
                 interview = interviewRepository.save(interview);
             }
         }
 
         return toDto(interview);
+    }
+
+    // ------------------------------------------------------------
+    // LOAD TEMPLATE VERSION ASSIGNED TO A VACANCY
+    // ------------------------------------------------------------
+
+    private InterviewTemplateVersion getAssignedTemplateVersion(
+            Long vacancyId,
+            Long companyId) {
+
+        if (vacancyId == null) {
+            throw new BusinessException(
+                    "A vacancy is required to schedule an interview. "
+                            + "Please select a vacancy."
+            );
+        }
+
+        VacancyInterviewTemplate assignment =
+                vacancyTemplateRepository
+                        .findByCompanyIdAndVacancyId(companyId, vacancyId)
+                        .orElseThrow(() ->
+                                new BusinessException(
+                                        "No interview template has been assigned "
+                                                + "to this vacancy. Please ask the "
+                                                + "Recruitment Manager to assign "
+                                                + "an interview template before "
+                                                + "scheduling interviews."
+                                )
+                        );
+
+        InterviewTemplateVersion templateVersion =
+                assignment.getTemplateVersion();
+
+        if (templateVersion == null) {
+            throw new BusinessException(
+                    "The assigned interview template does not have a valid version. "
+                            + "Please contact the Recruitment Manager."
+            );
+        }
+
+        return templateVersion;
+    }
+
+    // ------------------------------------------------------------
+    // VALIDATE INTERVIEW ROUND PROGRESSION
+    // ------------------------------------------------------------
+
+    private void validateRoundProgression(
+            Interview interview,
+            Long companyId) {
+
+        if (interview.getTemplateVersion() != null) {
+
+            validateTemplateRoundProgression(interview, companyId);
+
+        } else {
+
+            // Legacy interviews continue using the original fixed rounds.
+            validateLegacyRoundProgression(interview, companyId);
+        }
+    }
+
+    // ------------------------------------------------------------
+    // CONFIGURABLE TEMPLATE ROUND PROGRESSION
+    // ------------------------------------------------------------
+
+    private void validateTemplateRoundProgression(
+            Interview interview,
+            Long companyId) {
+
+        InterviewTemplateVersion templateVersion =
+                interview.getTemplateVersion();
+
+        List<InterviewTemplateRound> configuredRounds =
+                templateRoundRepository
+                        .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                                templateVersion.getId()
+                        );
+
+        if (configuredRounds == null || configuredRounds.isEmpty()) {
+            throw new BusinessException(
+                    "The assigned interview template has no configured rounds. "
+                            + "Please contact the Recruitment Manager."
+            );
+        }
+
+        String currentRoundName =
+                normalizeRound(interview.getInterviewRound());
+
+        int currentIndex = -1;
+
+        for (int i = 0; i < configuredRounds.size(); i++) {
+
+            if (Objects.equals(
+                    normalizeRound(configuredRounds.get(i).getRoundName()),
+                    currentRoundName)) {
+
+                currentIndex = i;
+                break;
+            }
+        }
+
+        if (currentIndex == -1) {
+            throw new BusinessException(
+                    "The interview round '" + interview.getInterviewRound()
+                            + "' is not part of the assigned interview template."
+            );
+        }
+
+        InterviewTemplateRound currentConfiguredRound =
+                configuredRounds.get(currentIndex);
+
+        // The template controls the interview duration.
+        Integer configuredDuration =
+                currentConfiguredRound.getDurationMinutes();
+
+        if (configuredDuration == null
+                || configuredDuration <= 0
+                || configuredDuration > 480) {
+
+            throw new BusinessException(
+                    "The configured duration for "
+                            + currentConfiguredRound.getRoundName()
+                            + " is invalid. Please contact the Recruitment Manager."
+            );
+        }
+
+        interview.setDurationMinutes(configuredDuration);
+
+        // The first configured round does not require a previous round.
+        if (currentIndex == 0) {
+            return;
+        }
+
+        if (interview.getApplicationId() == null) {
+            throw new BusinessException(
+                    "An application ID is required to validate interview progression."
+            );
+        }
+
+        if (interview.getVacancyId() == null) {
+            throw new BusinessException(
+                    "A vacancy ID is required to validate interview progression."
+            );
+        }
+
+        InterviewTemplateRound previousConfiguredRound =
+                configuredRounds.get(currentIndex - 1);
+
+        String previousRoundName =
+                previousConfiguredRound.getRoundName();
+
+        List<Interview> applicationInterviews =
+                interviewRepository
+                        .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
+                                companyId,
+                                interview.getApplicationId(),
+                                interview.getVacancyId()
+                        );
+
+        Long currentTemplateVersionId = templateVersion.getId();
+
+        List<Interview> previousRoundInterviews =
+                applicationInterviews.stream()
+                        .filter(existing ->
+                                existing.getId() == null
+                                        || !existing.getId().equals(interview.getId()))
+                        .filter(existing ->
+                                !"Cancelled".equalsIgnoreCase(existing.getStatus()))
+                        .filter(existing ->
+                                existing.getTemplateVersion() != null
+                                        && Objects.equals(
+                                        existing.getTemplateVersion().getId(),
+                                        currentTemplateVersionId
+                                ))
+                        .filter(existing ->
+                                Objects.equals(
+                                        normalizeRound(existing.getInterviewRound()),
+                                        normalizeRound(previousRoundName)
+                                ))
+                        .toList();
+
+        if (previousRoundInterviews.isEmpty()) {
+            throw new BusinessException(
+                    "The candidate must have a "
+                            + previousRoundName
+                            + " interview before the "
+                            + currentConfiguredRound.getRoundName()
+                            + " can be scheduled."
+            );
+        }
+
+        boolean previousRoundApproved =
+                previousRoundInterviews.stream()
+                        .anyMatch(previousInterview -> {
+
+                            if (!"Completed".equalsIgnoreCase(
+                                    previousInterview.getStatus())) {
+                                return false;
+                            }
+
+                            boolean allEvaluationsSubmitted =
+                                    interviewEvaluationService
+                                            .hasAllAssignedEvaluationsSubmitted(
+                                                    previousInterview.getId()
+                                            );
+
+                            if (!allEvaluationsSubmitted) {
+                                return false;
+                            }
+
+                            return decisionRepository
+                                    .existsByCompanyIdAndInterviewIdAndDecision(
+                                            companyId,
+                                            previousInterview.getId(),
+                                            InterviewRoundDecision.Decision.APPROVED
+                                    );
+                        });
+
+        if (!previousRoundApproved) {
+            throw new BusinessException(
+                    "The candidate cannot proceed to "
+                            + currentConfiguredRound.getRoundName()
+                            + ". The "
+                            + previousRoundName
+                            + " must be completed, every assigned interviewer "
+                            + "must submit an evaluation, and the "
+                            + "Recruitment Manager must approve the round."
+            );
+        }
+    }
+
+    // ------------------------------------------------------------
+    // LEGACY FIXED ROUND PROGRESSION
+    // ------------------------------------------------------------
+
+    private void validateLegacyRoundProgression(
+            Interview interview,
+            Long companyId) {
+
+        String round = interview.getInterviewRound();
+        int currentIndex = getRoundIndex(round);
+
+        if (currentIndex == -1) {
+            throw new BusinessException(
+                    "Invalid interview round. Choose Technical Interview, "
+                            + "HR Interview, Hiring Manager Interview, or Final Interview."
+            );
+        }
+
+        if (currentIndex == 0) {
+            return;
+        }
+
+        if (interview.getApplicationId() == null) {
+            throw new BusinessException(
+                    "An application ID is required to validate interview progression."
+            );
+        }
+
+        if (interview.getVacancyId() == null) {
+            throw new BusinessException(
+                    "A vacancy ID is required to validate interview progression."
+            );
+        }
+
+        List<Interview> applicationInterviews =
+                interviewRepository
+                        .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
+                                companyId,
+                                interview.getApplicationId(),
+                                interview.getVacancyId()
+                        );
+
+        String previousRound = INTERVIEW_ROUNDS.get(currentIndex - 1);
+
+        List<Interview> previousRoundInterviews =
+                applicationInterviews.stream()
+                        .filter(existing ->
+                                existing.getId() == null
+                                        || !existing.getId().equals(interview.getId()))
+                        .filter(existing ->
+                                !"Cancelled".equalsIgnoreCase(existing.getStatus()))
+                        .filter(existing ->
+                                getRoundIndex(existing.getInterviewRound())
+                                        == currentIndex - 1)
+                        .toList();
+
+        if (previousRoundInterviews.isEmpty()) {
+            throw new BusinessException(
+                    "The candidate must have a " + previousRound
+                            + " interview before the " + round
+                            + " can be scheduled."
+            );
+        }
+
+        boolean previousRoundApproved =
+                previousRoundInterviews.stream()
+                        .anyMatch(previousInterview -> {
+
+                            if (!"Completed".equalsIgnoreCase(
+                                    previousInterview.getStatus())) {
+                                return false;
+                            }
+
+                            boolean allEvaluationsSubmitted =
+                                    interviewEvaluationService
+                                            .hasAllAssignedEvaluationsSubmitted(
+                                                    previousInterview.getId()
+                                            );
+
+                            if (!allEvaluationsSubmitted) {
+                                return false;
+                            }
+
+                            return decisionRepository
+                                    .existsByCompanyIdAndInterviewIdAndDecision(
+                                            companyId,
+                                            previousInterview.getId(),
+                                            InterviewRoundDecision.Decision.APPROVED
+                                    );
+                        });
+
+        if (!previousRoundApproved) {
+            throw new BusinessException(
+                    "The candidate cannot proceed to " + round
+                            + ". The " + previousRound
+                            + " must be completed, every assigned interviewer "
+                            + "must submit an evaluation, and the "
+                            + "Recruitment Manager must approve the round."
+            );
+        }
+    }
+
+    private int getRoundIndex(String round) {
+
+        if (round == null || round.isBlank()) {
+            return -1;
+        }
+
+        String normalized = normalizeRound(round);
+
+        return switch (normalized) {
+            case "technical", "technical interview" -> 0;
+            case "hr", "hr interview" -> 1;
+            case "hiring manager", "hiring manager interview" -> 2;
+            case "final", "final interview" -> 3;
+            default -> -1;
+        };
+    }
+
+    private String normalizeRound(String round) {
+
+        if (round == null) {
+            return null;
+        }
+
+        return round.trim()
+                .replaceAll("\\s+", " ")
+                .toLowerCase(Locale.ROOT);
+    }
+
+    // ------------------------------------------------------------
+    // VALIDATE PHYSICAL LOCATION AVAILABILITY
+    // ------------------------------------------------------------
+
+    private void validateNoPhysicalLocationConflicts(
+            Interview interview,
+            Long companyId) {
+
+        if (!"Physical".equalsIgnoreCase(interview.getInterviewType())) {
+            return;
+        }
+
+        PhysicalLocation physicalLocation = interview.getPhysicalLocation();
+
+        if (physicalLocation == null) {
+            throw new BusinessException(
+                    "Please select a physical interview location."
+            );
+        }
+
+        int duration = interview.getDurationMinutes() == null
+                ? 60
+                : interview.getDurationMinutes();
+
+        LocalDateTime newStart = LocalDateTime.of(
+                interview.getInterviewDate(),
+                interview.getInterviewTime()
+        );
+
+        LocalDateTime newEnd = newStart.plusMinutes(duration);
+
+        LocalDate startDate = newStart.toLocalDate().minusDays(1);
+        LocalDate endDate = newEnd.toLocalDate().plusDays(1);
+
+        List<Interview> existingInterviews =
+                interviewRepository
+                        .findByCompanyIdAndPhysicalLocation_IdAndInterviewDateBetweenOrderByInterviewDateAscInterviewTimeAsc(
+                                companyId,
+                                physicalLocation.getId(),
+                                startDate,
+                                endDate
+                        );
+
+        for (Interview existing : existingInterviews) {
+
+            if (interview.getId() != null
+                    && interview.getId().equals(existing.getId())) {
+                continue;
+            }
+
+            if ("Cancelled".equalsIgnoreCase(existing.getStatus())) {
+                continue;
+            }
+
+            if (existing.getInterviewDate() == null
+                    || existing.getInterviewTime() == null) {
+                continue;
+            }
+
+            int existingDuration = existing.getDurationMinutes() == null
+                    ? 60
+                    : existing.getDurationMinutes();
+
+            LocalDateTime existingStart = LocalDateTime.of(
+                    existing.getInterviewDate(),
+                    existing.getInterviewTime()
+            );
+
+            LocalDateTime existingEnd =
+                    existingStart.plusMinutes(existingDuration);
+
+            boolean overlaps =
+                    newStart.isBefore(existingEnd)
+                            && newEnd.isAfter(existingStart);
+
+            if (overlaps) {
+
+                throw new BusinessException(
+                        "Room booking conflict! "
+                                + physicalLocation.getName()
+                                + " already has an interview scheduled from "
+                                + existingStart
+                                + " to "
+                                + existingEnd
+                                + ". Please select another room or time."
+                );
+            }
+        }
     }
 
     // ------------------------------------------------------------
@@ -291,26 +833,16 @@ public class InterviewService {
 
         switch (requestedStatus.trim().toLowerCase(Locale.ROOT)) {
 
-            case "scheduled" ->
-                    newStatus = "Scheduled";
+            case "scheduled" -> newStatus = "Scheduled";
+            case "pending" -> newStatus = "Pending";
+            case "in_progress", "in progress" -> newStatus = "In Progress";
+            case "completed" -> newStatus = "Completed";
+            case "cancelled", "canceled" -> newStatus = "Cancelled";
 
-            case "pending" ->
-                    newStatus = "Pending";
-
-            case "in_progress", "in progress" ->
-                    newStatus = "In Progress";
-
-            case "completed" ->
-                    newStatus = "Completed";
-
-            case "cancelled", "canceled" ->
-                    newStatus = "Cancelled";
-
-            default ->
-                    throw new BusinessException(
-                            "Invalid interview status. Choose Scheduled, Pending, "
-                                    + "In Progress, Completed, or Cancelled."
-                    );
+            default -> throw new BusinessException(
+                    "Invalid interview status. Choose Scheduled, Pending, "
+                            + "In Progress, Completed, or Cancelled."
+            );
         }
 
         String currentStatus = interview.getStatus();
@@ -379,11 +911,9 @@ public class InterviewService {
             if ("Cancelled".equalsIgnoreCase(newStatus)) {
 
                 try {
-
                     interviewEmailService.sendCancellationNotification(interview);
 
                 } catch (Exception exception) {
-
                     log.error(
                             "Failed to process cancellation emails for interview ID {}: {}",
                             interview.getId(),
@@ -418,6 +948,7 @@ public class InterviewService {
                 && decisionRepository
                 .findByCompanyIdAndInterviewId(companyId, interview.getId())
                 .isPresent()) {
+
             throw new BusinessException(
                     "Interviewers cannot be changed after a manager decision has been recorded."
             );
@@ -429,6 +960,7 @@ public class InterviewService {
 
         if ("Completed".equalsIgnoreCase(interview.getStatus())
                 && employeeIds.isEmpty()) {
+
             throw new BusinessException(
                     "A completed interview must keep at least one interviewer."
             );
@@ -438,6 +970,12 @@ public class InterviewService {
                 resolveInterviewerUsers(employeeIds);
 
         validateNoInterviewerConflicts(
+                interview,
+                employeeIds,
+                companyId
+        );
+
+        validateNoInterviewerApprovedLeave(
                 interview,
                 employeeIds,
                 companyId
@@ -470,7 +1008,6 @@ public class InterviewService {
         interview = interviewRepository.save(interview);
 
         if (!newlyAssignedIds.isEmpty()) {
-
             notificationService.interviewerAssigned(
                     interview,
                     newlyAssignedIds
@@ -485,6 +1022,37 @@ public class InterviewService {
         );
 
         return toDto(interview);
+    }
+
+    // ------------------------------------------------------------
+    // VALIDATE INTERVIEWER APPROVED LEAVE
+    // ------------------------------------------------------------
+
+    private void validateNoInterviewerApprovedLeave(
+            Interview interview,
+            List<Long> interviewerIds,
+            Long companyId) {
+
+        if (interview.getInterviewDate() == null
+                || interviewerIds == null
+                || interviewerIds.isEmpty()) {
+            return;
+        }
+
+        List<Long> validInterviewerIds = interviewerIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        if (validInterviewerIds.isEmpty()) {
+            return;
+        }
+
+        interviewerLeaveValidationService.validateNoApprovedLeave(
+                validInterviewerIds,
+                companyId,
+                interview.getInterviewDate()
+        );
     }
 
     // ------------------------------------------------------------
@@ -526,6 +1094,7 @@ public class InterviewService {
                 interview.getInterviewDate(),
                 interview.getInterviewTime()
         );
+
         LocalDateTime newEnd = newStart.plusMinutes(newDuration);
 
         LocalDate startDate = newStart.toLocalDate().minusDays(1);
@@ -587,6 +1156,7 @@ public class InterviewService {
                             Set.of()
                     )
             );
+
             commonInterviewerIds.retainAll(selectedInterviewerIds);
 
             if (commonInterviewerIds.isEmpty()) {
@@ -601,6 +1171,7 @@ public class InterviewService {
                     existing.getInterviewDate(),
                     existing.getInterviewTime()
             );
+
             LocalDateTime existingEnd =
                     existingStart.plusMinutes(existingDuration);
 
@@ -608,6 +1179,7 @@ public class InterviewService {
                     && newEnd.isAfter(existingStart);
 
             if (overlaps) {
+
                 String interviewerNames = selectedUsers.stream()
                         .filter(user ->
                                 commonInterviewerIds.contains(user.getId()))
@@ -703,6 +1275,7 @@ public class InterviewService {
                     existing.getInterviewDate(),
                     existing.getInterviewTime()
             );
+
             LocalDateTime existingEnd =
                     existingStart.plusMinutes(existingDuration);
 
@@ -721,154 +1294,6 @@ public class InterviewService {
                 );
             }
         }
-    }
-
-    // ------------------------------------------------------------
-    // VALIDATE INTERVIEW ROUND PROGRESSION
-    // Technical -> HR -> Hiring Manager -> Final
-    // ------------------------------------------------------------
-
-    private void validateRoundProgression(
-            Interview interview,
-            Long companyId) {
-
-        String round = interview.getInterviewRound();
-        int currentIndex = getRoundIndex(round);
-
-        if (currentIndex == -1) {
-
-            throw new BusinessException(
-                    "Invalid interview round. Choose Technical Interview, "
-                            + "HR Interview, Hiring Manager Interview, or Final Interview."
-            );
-        }
-
-        // Technical Interview is the first round.
-        if (currentIndex == 0) {
-            return;
-        }
-
-        if (interview.getApplicationId() == null) {
-
-            throw new BusinessException(
-                    "An application ID is required to validate interview progression."
-            );
-        }
-
-        if (interview.getVacancyId() == null) {
-
-            throw new BusinessException(
-                    "A vacancy ID is required to validate interview progression."
-            );
-        }
-
-        List<Interview> applicationInterviews =
-                interviewRepository
-                        .findByCompanyIdAndApplicationIdAndVacancyIdOrderByInterviewDateAscInterviewTimeAsc(
-                                companyId,
-                                interview.getApplicationId(),
-                                interview.getVacancyId()
-                        );
-
-        String previousRound = INTERVIEW_ROUNDS.get(currentIndex - 1);
-
-        List<Interview> previousRoundInterviews =
-                applicationInterviews.stream()
-                        .filter(existing ->
-                                existing.getId() == null
-                                        || !existing.getId().equals(interview.getId()))
-                        .filter(existing ->
-                                !"Cancelled".equalsIgnoreCase(existing.getStatus()))
-                        .filter(existing ->
-                                getRoundIndex(existing.getInterviewRound())
-                                        == currentIndex - 1)
-                        .toList();
-
-        if (previousRoundInterviews.isEmpty()) {
-
-            throw new BusinessException(
-                    "The candidate must have a " + previousRound
-                            + " interview before the " + round
-                            + " can be scheduled."
-            );
-        }
-
-        // Previous round must be:
-        // 1. Completed.
-        // 2. Every assigned interviewer must have submitted an evaluation.
-        // 3. Approved by the Recruitment Manager.
-        //
-        // Interviewer recommendations are advisory.
-        // The manager's approved decision controls progression.
-
-        boolean previousRoundApproved =
-                previousRoundInterviews.stream()
-                        .anyMatch(previousInterview -> {
-
-                            if (!"Completed".equalsIgnoreCase(
-                                    previousInterview.getStatus())) {
-                                return false;
-                            }
-
-                            // Every assigned interviewer must have submitted
-                            // an evaluation. HIRE / STRONG_HIRE is NOT required.
-                            boolean allEvaluationsSubmitted =
-                                    interviewEvaluationService
-                                            .hasAllAssignedEvaluationsSubmitted(
-                                                    previousInterview.getId()
-                                            );
-
-                            if (!allEvaluationsSubmitted) {
-                                return false;
-                            }
-
-                            // The Recruitment Manager must also approve.
-                            return decisionRepository
-                                    .existsByCompanyIdAndInterviewIdAndDecision(
-                                            companyId,
-                                            previousInterview.getId(),
-                                            InterviewRoundDecision.Decision.APPROVED
-                                    );
-                        });
-
-        if (!previousRoundApproved) {
-
-            throw new BusinessException(
-                    "The candidate cannot proceed to " + round
-                            + ". The " + previousRound
-                            + " must be completed, every assigned interviewer "
-                            + "must submit an evaluation, and the "
-                            + "Recruitment Manager must approve the round."
-            );
-        }
-    }
-
-    private int getRoundIndex(String round) {
-
-        if (round == null || round.isBlank()) {
-            return -1;
-        }
-
-        String normalized = normalizeRound(round);
-
-        return switch (normalized) {
-            case "technical", "technical interview" -> 0;
-            case "hr", "hr interview" -> 1;
-            case "hiring manager", "hiring manager interview" -> 2;
-            case "final", "final interview" -> 3;
-            default -> -1;
-        };
-    }
-
-    private String normalizeRound(String round) {
-
-        if (round == null) {
-            return null;
-        }
-
-        return round.trim()
-                .replaceAll("\\s+", " ")
-                .toLowerCase(Locale.ROOT);
     }
 
     // ------------------------------------------------------------
@@ -920,7 +1345,6 @@ public class InterviewService {
         Long employeeId = permissionService.currentUserId();
 
         if (employeeId == null) {
-
             throw new BusinessException(
                     "Unable to identify the logged-in employee."
             );
@@ -950,7 +1374,6 @@ public class InterviewService {
         Interview interview = find(id, companyId);
 
         if ("Completed".equalsIgnoreCase(interview.getStatus())) {
-
             throw new BusinessException(
                     "Completed interviews cannot be deleted."
             );
@@ -959,11 +1382,9 @@ public class InterviewService {
         if (!"Cancelled".equalsIgnoreCase(interview.getStatus())) {
 
             try {
-
                 interviewEmailService.sendCancellationNotification(interview);
 
             } catch (Exception exception) {
-
                 log.error(
                         "Failed to process cancellation emails before deleting interview ID {}: {}",
                         interview.getId(),
@@ -1014,7 +1435,6 @@ public class InterviewService {
         String email = request.candidateEmail().trim();
 
         if (!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
-
             throw new BusinessException(
                     "Enter a valid candidate email address."
             );
@@ -1025,7 +1445,6 @@ public class InterviewService {
                 : request.durationMinutes();
 
         if (duration <= 0 || duration > 480) {
-
             throw new BusinessException(
                     "Interview duration must be between 1 and 480 minutes."
             );
@@ -1035,11 +1454,13 @@ public class InterviewService {
 
         if (!type.equalsIgnoreCase("Online")
                 && !type.equalsIgnoreCase("Physical")) {
-
             throw new BusinessException(
                     "Interview type must be Online or Physical."
             );
         }
+
+        String normalizedType =
+                type.equalsIgnoreCase("online") ? "Online" : "Physical";
 
         String interviewerName = blankToNull(request.interviewerName());
 
@@ -1056,6 +1477,40 @@ public class InterviewService {
             interviewerName = blankToNull(interviewerName);
         }
 
+        PhysicalLocation selectedPhysicalLocation = null;
+
+        if ("Physical".equals(normalizedType)) {
+
+            if (request.physicalLocationId() == null) {
+                throw new BusinessException(
+                        "Please select a physical interview location."
+                );
+            }
+
+            selectedPhysicalLocation =
+                    physicalLocationRepository
+                            .findByIdAndCompanyId(
+                                    request.physicalLocationId(),
+                                    companyId
+                            )
+                            .orElseThrow(() ->
+                                    new ResourceNotFoundException(
+                                            "Physical location",
+                                            "id",
+                                            request.physicalLocationId()
+                                    )
+                            );
+
+            if (!"Active".equalsIgnoreCase(
+                    selectedPhysicalLocation.getStatus())) {
+
+                throw new BusinessException(
+                        "The selected physical location is inactive. "
+                                + "Please select an active location."
+                );
+            }
+        }
+
         interview.setApplicationId(request.applicationId());
         interview.setCandidateName(request.candidateName().trim());
         interview.setCandidateEmail(email);
@@ -1066,13 +1521,21 @@ public class InterviewService {
         interview.setInterviewTime(request.interviewTime());
         interview.setDurationMinutes(duration);
         interview.setInterviewerName(interviewerName);
+        interview.setInterviewType(normalizedType);
 
-        interview.setInterviewType(
-                type.equalsIgnoreCase("online") ? "Online" : "Physical"
-        );
+        if ("Online".equals(normalizedType)) {
 
-        interview.setMeetingLink(blankToNull(request.meetingLink()));
-        interview.setLocation(blankToNull(request.location()));
+            interview.setMeetingLink(blankToNull(request.meetingLink()));
+            interview.setPhysicalLocation(null);
+            interview.setLocation(null);
+
+        } else {
+
+            interview.setMeetingLink(null);
+            interview.setPhysicalLocation(selectedPhysicalLocation);
+            interview.setLocation(buildLocationLabel(selectedPhysicalLocation));
+        }
+
         interview.setNotes(blankToNull(request.notes()));
 
         if (interview.getStatus() == null
@@ -1084,6 +1547,38 @@ public class InterviewService {
                 || interview.getInvitationStatus().isBlank()) {
             interview.setInvitationStatus("Not sent");
         }
+    }
+
+    // ------------------------------------------------------------
+    // BUILD LOCATION LABEL
+    // ------------------------------------------------------------
+
+    private String buildLocationLabel(PhysicalLocation location) {
+
+        if (location == null) {
+            return null;
+        }
+
+        List<String> parts = new ArrayList<>();
+
+        if (location.getName() != null
+                && !location.getName().isBlank()) {
+            parts.add(location.getName());
+        }
+
+        if (location.getBuilding() != null
+                && !location.getBuilding().isBlank()) {
+            parts.add(location.getBuilding());
+        }
+
+        if (location.getRoomNumber() != null
+                && !location.getRoomNumber().isBlank()) {
+            parts.add("Room " + location.getRoomNumber());
+        }
+
+        return parts.isEmpty()
+                ? null
+                : String.join(", ", parts);
     }
 
     // ------------------------------------------------------------
@@ -1103,7 +1598,6 @@ public class InterviewService {
                 .toList();
 
         if (ids.size() != requestedIds.size()) {
-
             throw new BusinessException(
                     "Interviewer IDs must be valid and unique."
             );
@@ -1121,7 +1615,6 @@ public class InterviewService {
         Map<Long, UserSummaryDTO> usersById = new LinkedHashMap<>();
 
         for (UserSummaryDTO user : companyUsers) {
-
             if (user.getId() != null) {
                 usersById.put(user.getId(), user);
             }
@@ -1134,7 +1627,6 @@ public class InterviewService {
             UserSummaryDTO user = usersById.get(id);
 
             if (user == null) {
-
                 throw new BusinessException(
                         "One or more selected interviewers do not belong to your company."
                 );
@@ -1142,7 +1634,6 @@ public class InterviewService {
 
             if (user.getFullName() == null
                     || user.getFullName().isBlank()) {
-
                 throw new BusinessException(
                         "A selected interviewer does not have a valid display name."
                 );
@@ -1186,7 +1677,6 @@ public class InterviewService {
                         .toList();
 
         if (!assignmentsToRemove.isEmpty()) {
-
             assignmentRepository.deleteAll(assignmentsToRemove);
             assignmentRepository.flush();
         }
@@ -1196,7 +1686,6 @@ public class InterviewService {
         for (UserSummaryDTO user : selectedUsers) {
 
             if (!existingIds.contains(user.getId())) {
-
                 assignmentRepository.save(
                         new InterviewEvaluatorAssignment(
                                 companyId,
@@ -1275,6 +1764,11 @@ public class InterviewService {
                         .distinct()
                         .toList();
 
+        Long physicalLocationId =
+                interview.getPhysicalLocation() == null
+                        ? null
+                        : interview.getPhysicalLocation().getId();
+
         return new InterviewDTO(
                 interview.getId(),
                 interview.getApplicationId(),
@@ -1296,7 +1790,8 @@ public class InterviewService {
                 interview.getCreatedBy(),
                 interview.getCreatedAt(),
                 interview.getUpdatedAt(),
-                interviewerIds
+                interviewerIds,
+                physicalLocationId
         );
     }
 
@@ -1310,7 +1805,6 @@ public class InterviewService {
             String description) {
 
         try {
-
             auditService.logAction(
                     action,
                     "Interview",

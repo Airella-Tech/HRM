@@ -69,4 +69,18 @@ public class AuthService {
         }
         throw new BusinessException("Your account is not linked to a company.");
     }
+
+    public Long getCurrentUserId() {
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication != null
+                && authentication.getPrincipal() instanceof AuthenticatedUser user) {
+            return user.userId();
+        }
+
+        throw new BusinessException(
+                "Unable to identify the currently authenticated user."
+        );
+    }
 }

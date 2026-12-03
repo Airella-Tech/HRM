@@ -8,9 +8,13 @@ import com.airella.hrm.exception.ResourceNotFoundException;
 import com.airella.hrm.model.Interview;
 import com.airella.hrm.model.InterviewEvaluation;
 import com.airella.hrm.model.InterviewEvaluatorAssignment;
+import com.airella.hrm.model.InterviewTemplateCriteria;
+import com.airella.hrm.model.InterviewTemplateRound;
 import com.airella.hrm.repository.InterviewEvaluationRepository;
 import com.airella.hrm.repository.InterviewEvaluatorAssignmentRepository;
 import com.airella.hrm.repository.InterviewRepository;
+import com.airella.hrm.repository.InterviewTemplateCriteriaRepository;
+import com.airella.hrm.repository.InterviewTemplateRoundRepository;
 
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -19,10 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -46,51 +52,60 @@ public class InterviewEvaluationService {
             "SUBMITTED"
     );
 
-    // Six evaluation criteria for each interview round.
-    // These keys must match the frontend request payload.
+    /*
+     * Legacy criteria are retained only for interviews created before
+     * template-version assignment was implemented.
+     *
+     * New interviews use the criteria configured in their exact
+     * InterviewTemplateVersion.
+     */
+    private static final Map<String, Set<String>> LEGACY_ROUND_CRITERIA =
+            Map.of(
 
-    private static final Map<String, Set<String>> ROUND_CRITERIA = Map.of(
+                    "TECHNICAL INTERVIEW", Set.of(
+                            "programmingKnowledge",
+                            "technicalSkills",
+                            "problemSolvingAbility",
+                            "codingAndLogicalThinking",
+                            "practicalExperience",
+                            "technicalAssessment"
+                    ),
 
-            "TECHNICAL INTERVIEW", Set.of(
-                    "programmingKnowledge",
-                    "technicalSkills",
-                    "problemSolvingAbility",
-                    "codingAndLogicalThinking",
-                    "practicalExperience",
-                    "technicalAssessment"
-            ),
+                    "HR INTERVIEW", Set.of(
+                            "communicationSkills",
+                            "confidence",
+                            "teamwork",
+                            "adaptability",
+                            "salaryExpectationsAndCulturalFit",
+                            "behaviouralAssessment"
+                    ),
 
-            "HR INTERVIEW", Set.of(
-                    "communicationSkills",
-                    "confidence",
-                    "teamwork",
-                    "adaptability",
-                    "salaryExpectationsAndCulturalFit",
-                    "behaviouralAssessment"
-            ),
+                    "HIRING MANAGER INTERVIEW", Set.of(
+                            "roleSpecificKnowledge",
+                            "decisionMaking",
+                            "leadershipOwnership",
+                            "relevantWorkExperience",
+                            "jobRoleSuitability",
+                            "strategicThinking"
+                    ),
 
-            "HIRING MANAGER INTERVIEW", Set.of(
-                    "roleSpecificKnowledge",
-                    "decisionMaking",
-                    "leadershipOwnership",
-                    "relevantWorkExperience",
-                    "jobRoleSuitability",
-                    "strategicThinking"
-            ),
-
-            "FINAL INTERVIEW", Set.of(
-                    "overallSuitability",
-                    "careerGoals",
-                    "longTermCommitment",
-                    "professionalAttitude",
-                    "finalHiringRecommendation",
-                    "finalAssessment"
-            )
-    );
+                    "FINAL INTERVIEW", Set.of(
+                            "overallSuitability",
+                            "careerGoals",
+                            "longTermCommitment",
+                            "professionalAttitude",
+                            "finalHiringRecommendation",
+                            "finalAssessment"
+                    )
+            );
 
     private final InterviewEvaluationRepository evaluationRepository;
     private final InterviewRepository interviewRepository;
     private final InterviewEvaluatorAssignmentRepository assignmentRepository;
+
+    private final InterviewTemplateRoundRepository roundRepository;
+    private final InterviewTemplateCriteriaRepository criteriaRepository;
+
     private final AuthService authService;
     private final PermissionService permissionService;
     private final RecruitmentNotificationService notificationService;
@@ -99,6 +114,8 @@ public class InterviewEvaluationService {
             InterviewEvaluationRepository evaluationRepository,
             InterviewRepository interviewRepository,
             InterviewEvaluatorAssignmentRepository assignmentRepository,
+            InterviewTemplateRoundRepository roundRepository,
+            InterviewTemplateCriteriaRepository criteriaRepository,
             AuthService authService,
             PermissionService permissionService,
             RecruitmentNotificationService notificationService) {
@@ -106,6 +123,10 @@ public class InterviewEvaluationService {
         this.evaluationRepository = evaluationRepository;
         this.interviewRepository = interviewRepository;
         this.assignmentRepository = assignmentRepository;
+
+        this.roundRepository = roundRepository;
+        this.criteriaRepository = criteriaRepository;
+
         this.authService = authService;
         this.permissionService = permissionService;
         this.notificationService = notificationService;
@@ -228,6 +249,332 @@ public class InterviewEvaluationService {
     }
 
     // ------------------------------------------------------------
+    // GET CONFIGURED CRITERIA FOR AN INTERVIEW ROUND
+    // ------------------------------------------------------------
+
+    private EvaluationCriteriaConfig getEvaluationCriteria(
+            Interview interview) {
+
+        String interviewRound = interview.getInterviewRound();
+
+        if (interviewRound == null || interviewRound.isBlank()) {
+            throw new BusinessException(
+                    "Interview round is required for evaluation."
+            );
+        }
+
+        String normalizedRound = normalizeRoundName(interviewRound);
+
+        /*
+         * New template-based interview:
+         *
+         * Use the exact template version saved on the interview.
+         * Do not use the vacancy's currently assigned template,
+         * because that assignment may have changed after scheduling.
+         */
+        if (interview.getTemplateVersion() != null) {
+
+            Long versionId = interview.getTemplateVersion().getId();
+
+            List<InterviewTemplateRound> rounds =
+                    roundRepository
+                            .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                                    versionId
+                            );
+
+            InterviewTemplateRound matchingRound = rounds.stream()
+                    .filter(round ->
+                            normalizeRoundName(round.getRoundName())
+                                    .equals(normalizedRound)
+                    )
+                    .findFirst()
+                    .orElseThrow(() -> new BusinessException(
+                            "The interview round '" + interviewRound
+                                    + "' was not found in the assigned interview template."
+                    ));
+
+            List<InterviewTemplateCriteria> configuredCriteria =
+                    criteriaRepository
+                            .findAllByRound_IdOrderByDisplayOrderAsc(
+                                    matchingRound.getId()
+                            );
+
+            if (configuredCriteria.isEmpty()) {
+                throw new BusinessException(
+                        "No evaluation criteria are configured for "
+                                + interviewRound + ". Please configure the "
+                                + "criteria in the interview template."
+                );
+            }
+
+            Set<String> allowedCriteria = configuredCriteria.stream()
+                    .map(InterviewTemplateCriteria::getCriteriaKey)
+                    .collect(Collectors.toCollection(HashSet::new));
+
+            Set<String> requiredCriteria = configuredCriteria.stream()
+                    .filter(criteria ->
+                            Boolean.TRUE.equals(criteria.getRequired())
+                    )
+                    .map(InterviewTemplateCriteria::getCriteriaKey)
+                    .collect(Collectors.toCollection(HashSet::new));
+
+            return new EvaluationCriteriaConfig(
+                    allowedCriteria,
+                    requiredCriteria
+            );
+        }
+
+        /*
+         * Legacy interview:
+         *
+         * Older interviews may not have a template_version_id.
+         * Preserve their previous validation behavior.
+         */
+        Set<String> legacyCriteria =
+                LEGACY_ROUND_CRITERIA.get(normalizedRound);
+
+        if (legacyCriteria == null) {
+            throw new BusinessException(
+                    "This interview does not have an assigned template version, "
+                            + "and its round is not supported by the legacy evaluation system: "
+                            + interviewRound
+            );
+        }
+
+        return new EvaluationCriteriaConfig(
+                legacyCriteria,
+                legacyCriteria
+        );
+    }
+
+    // ------------------------------------------------------------
+    // VALIDATE EVALUATION REQUEST
+    // ------------------------------------------------------------
+
+    private void validateRequest(
+            InterviewEvaluationRequestDTO request,
+            Interview interview,
+            boolean submitting) {
+
+        if (request == null) {
+            throw new BusinessException(
+                    "Evaluation details are required."
+            );
+        }
+
+        EvaluationCriteriaConfig criteriaConfig =
+                getEvaluationCriteria(interview);
+
+        Set<String> allowedCriteria =
+                criteriaConfig.allowedCriteria();
+
+        Set<String> requiredCriteria =
+                criteriaConfig.requiredCriteria();
+
+        Map<String, Integer> scores = request.criteriaScores() == null
+                ? Collections.emptyMap()
+                : request.criteriaScores();
+
+        // Reject criteria that do not belong to this template round.
+        for (String key : scores.keySet()) {
+
+            if (key == null || !allowedCriteria.contains(key)) {
+                throw new BusinessException(
+                        "Invalid evaluation criterion for "
+                                + interview.getInterviewRound() + ": " + key
+                );
+            }
+        }
+
+        // Validate every supplied score.
+        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+
+            validateScore(
+                    entry.getValue(),
+                    entry.getKey(),
+                    false
+            );
+        }
+
+        /*
+         * Only criteria marked required=true must have scores
+         * before submission.
+         *
+         * Optional criteria can remain empty.
+         */
+        if (submitting) {
+
+            for (String criterion : requiredCriteria) {
+
+                if (!scores.containsKey(criterion)
+                        || scores.get(criterion) == null) {
+
+                    throw new BusinessException(
+                            "A score for " + criterion
+                                    + " is required before submission."
+                    );
+                }
+            }
+        }
+
+        // Validate legacy fields if supplied.
+        // They are not mandatory for new round-specific evaluations.
+        validateScore(
+                request.technicalKnowledge(),
+                "Technical knowledge",
+                false
+        );
+
+        validateScore(
+                request.problemSolving(),
+                "Problem solving",
+                false
+        );
+
+        validateScore(
+                request.communication(),
+                "Communication",
+                false
+        );
+
+        validateScore(
+                request.roleSpecificSkills(),
+                "Role-specific skills",
+                false
+        );
+
+        validateScore(
+                request.professionalism(),
+                "Professionalism",
+                false
+        );
+
+        if (request.recommendation() != null
+                && !request.recommendation().isBlank()) {
+
+            String recommendation =
+                    normalizeRecommendation(request.recommendation());
+
+            if (!RECOMMENDATIONS.contains(recommendation)) {
+                throw new BusinessException(
+                        "Recommendation must be STRONG_HIRE, HIRE, HOLD, "
+                                + "NO_HIRE, or STRONG_NO_HIRE."
+                );
+            }
+        }
+
+        if (submitting) {
+
+            if (request.recommendation() == null
+                    || request.recommendation().isBlank()) {
+
+                throw new BusinessException(
+                        "A recommendation is required before submission."
+                );
+            }
+
+            if (request.strengths() == null
+                    || request.strengths().isBlank()) {
+
+                throw new BusinessException(
+                        "Please describe the candidate's strengths before submission."
+                );
+            }
+        }
+    }
+
+    // ------------------------------------------------------------
+    // EVALUATION CRITERIA CONFIGURATION
+    // ------------------------------------------------------------
+
+    private record EvaluationCriteriaConfig(
+            Set<String> allowedCriteria,
+            Set<String> requiredCriteria
+    ) {
+    }
+
+    // ------------------------------------------------------------
+    // NORMALIZE INTERVIEW ROUND NAME
+    // ------------------------------------------------------------
+
+    private String normalizeRoundName(String roundName) {
+
+        if (roundName == null) {
+            return "";
+        }
+
+        return roundName.trim()
+                .toUpperCase(Locale.ROOT)
+                .replace('_', ' ')
+                .replace('-', ' ')
+                .replaceAll("\\s+", " ");
+    }
+
+    // ------------------------------------------------------------
+    // VALIDATE INDIVIDUAL SCORE
+    // ------------------------------------------------------------
+
+    private void validateScore(
+            Integer score,
+            String label,
+            boolean submitting) {
+
+        if (score == null) {
+
+            if (submitting) {
+                throw new BusinessException(
+                        label + " score is required before submission."
+                );
+            }
+
+            return;
+        }
+
+        if (score < 1 || score > 5) {
+            throw new BusinessException(
+                    label + " score must be between 1 and 5."
+            );
+        }
+    }
+
+    // ------------------------------------------------------------
+    // APPLY REQUEST DATA
+    // ------------------------------------------------------------
+
+    private void applyRequest(
+            InterviewEvaluation evaluation,
+            InterviewEvaluationRequestDTO request) {
+
+        evaluation.setCriteriaScores(
+                request.criteriaScores() == null
+                        ? new HashMap<>()
+                        : new HashMap<>(request.criteriaScores())
+        );
+
+        // Retain legacy fields for backward compatibility.
+        evaluation.setTechnicalKnowledge(request.technicalKnowledge());
+        evaluation.setProblemSolving(request.problemSolving());
+        evaluation.setCommunication(request.communication());
+        evaluation.setRoleSpecificSkills(request.roleSpecificSkills());
+        evaluation.setProfessionalism(request.professionalism());
+
+        evaluation.setStrengths(blankToNull(request.strengths()));
+
+        evaluation.setAreasForImprovement(
+                blankToNull(request.areasForImprovement())
+        );
+
+        evaluation.setComments(blankToNull(request.comments()));
+
+        evaluation.setRecommendation(
+                request.recommendation() == null
+                        || request.recommendation().isBlank()
+                        ? null
+                        : normalizeRecommendation(request.recommendation())
+        );
+    }
+
+    // ------------------------------------------------------------
     // CHECK ALL ASSIGNED INTERVIEWERS' EVALUATIONS
     // EXISTING PASSING-RECOMMENDATION CHECK
     // ------------------------------------------------------------
@@ -239,24 +586,20 @@ public class InterviewEvaluationService {
 
         Interview interview = findInterview(interviewId, companyId);
 
-        // The interview must be completed first.
         if (!"Completed".equalsIgnoreCase(interview.getStatus())) {
             return false;
         }
 
-        // Get every interviewer assigned to this interview.
         List<InterviewEvaluatorAssignment> assignments =
                 assignmentRepository.findByCompanyIdAndInterviewId(
                         companyId,
                         interviewId
                 );
 
-        // An interview without assigned interviewers cannot pass.
         if (assignments.isEmpty()) {
             return false;
         }
 
-        // Get all evaluations submitted for this interview.
         List<InterviewEvaluation> evaluations =
                 evaluationRepository
                         .findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
@@ -264,8 +607,6 @@ public class InterviewEvaluationService {
                                 interviewId
                         );
 
-        // Every assigned interviewer must have a submitted
-        // evaluation with HIRE or STRONG_HIRE.
         return assignments.stream().allMatch(assignment -> {
 
             Long evaluatorId = assignment.getEmployeeId();
@@ -296,7 +637,7 @@ public class InterviewEvaluationService {
     }
 
     // ------------------------------------------------------------
-    // NEW: CHECK ALL ASSIGNED INTERVIEWERS HAVE SUBMITTED
+    // CHECK ALL ASSIGNED INTERVIEWERS HAVE SUBMITTED
     // RECOMMENDATIONS DO NOT AFFECT THIS CHECK
     // ------------------------------------------------------------
 
@@ -307,24 +648,20 @@ public class InterviewEvaluationService {
 
         Interview interview = findInterview(interviewId, companyId);
 
-        // The interview must be completed first.
         if (!"Completed".equalsIgnoreCase(interview.getStatus())) {
             return false;
         }
 
-        // Get every interviewer assigned to this interview.
         List<InterviewEvaluatorAssignment> assignments =
                 assignmentRepository.findByCompanyIdAndInterviewId(
                         companyId,
                         interviewId
                 );
 
-        // An interview without assigned interviewers cannot proceed.
         if (assignments.isEmpty()) {
             return false;
         }
 
-        // Get all evaluations for this interview.
         List<InterviewEvaluation> evaluations =
                 evaluationRepository
                         .findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
@@ -332,8 +669,6 @@ public class InterviewEvaluationService {
                                 interviewId
                         );
 
-        // Every assigned interviewer must have a submitted evaluation.
-        // The recommendation value is intentionally not checked here.
         return assignments.stream().allMatch(assignment -> {
 
             Long evaluatorId = assignment.getEmployeeId();
@@ -505,209 +840,6 @@ public class InterviewEvaluationService {
     }
 
     // ------------------------------------------------------------
-    // VALIDATE EVALUATION REQUEST
-    // ------------------------------------------------------------
-
-    private void validateRequest(
-            InterviewEvaluationRequestDTO request,
-            Interview interview,
-            boolean submitting) {
-
-        if (request == null) {
-            throw new BusinessException(
-                    "Evaluation details are required."
-            );
-        }
-
-        String interviewRound = interview.getInterviewRound();
-
-        if (interviewRound == null || interviewRound.isBlank()) {
-            throw new BusinessException(
-                    "Interview round is required for evaluation."
-            );
-        }
-
-        String round = interviewRound
-                .trim()
-                .toUpperCase(Locale.ROOT)
-                .replace('_', ' ')
-                .replace('-', ' ');
-
-        Set<String> requiredCriteria = ROUND_CRITERIA.get(round);
-
-        if (requiredCriteria == null) {
-            throw new BusinessException(
-                    "Unsupported interview round: " + interviewRound
-            );
-        }
-
-        Map<String, Integer> scores = request.criteriaScores() == null
-                ? Collections.emptyMap()
-                : request.criteriaScores();
-
-        // Reject criteria that do not belong to this interview round.
-        for (String key : scores.keySet()) {
-
-            if (!requiredCriteria.contains(key)) {
-                throw new BusinessException(
-                        "Invalid evaluation criterion for "
-                                + interviewRound + ": " + key
-                );
-            }
-        }
-
-        // Validate supplied scores.
-        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
-            validateScore(entry.getValue(), entry.getKey(), false);
-        }
-
-        // All six criteria are required when submitting.
-        if (submitting) {
-
-            for (String criterion : requiredCriteria) {
-
-                if (!scores.containsKey(criterion)
-                        || scores.get(criterion) == null) {
-
-                    throw new BusinessException(
-                            "A score for " + criterion
-                                    + " is required before submission."
-                    );
-                }
-            }
-        }
-
-        // Validate legacy fields if supplied.
-        // They are not mandatory for new round-specific evaluations.
-        validateScore(
-                request.technicalKnowledge(),
-                "Technical knowledge",
-                false
-        );
-
-        validateScore(
-                request.problemSolving(),
-                "Problem solving",
-                false
-        );
-
-        validateScore(
-                request.communication(),
-                "Communication",
-                false
-        );
-
-        validateScore(
-                request.roleSpecificSkills(),
-                "Role-specific skills",
-                false
-        );
-
-        validateScore(
-                request.professionalism(),
-                "Professionalism",
-                false
-        );
-
-        if (request.recommendation() != null
-                && !request.recommendation().isBlank()) {
-
-            String recommendation =
-                    normalizeRecommendation(request.recommendation());
-
-            if (!RECOMMENDATIONS.contains(recommendation)) {
-                throw new BusinessException(
-                        "Recommendation must be STRONG_HIRE, HIRE, HOLD, "
-                                + "NO_HIRE, or STRONG_NO_HIRE."
-                );
-            }
-        }
-
-        if (submitting) {
-
-            if (request.recommendation() == null
-                    || request.recommendation().isBlank()) {
-
-                throw new BusinessException(
-                        "A recommendation is required before submission."
-                );
-            }
-
-            if (request.strengths() == null
-                    || request.strengths().isBlank()) {
-
-                throw new BusinessException(
-                        "Please describe the candidate's strengths before submission."
-                );
-            }
-        }
-    }
-
-    // ------------------------------------------------------------
-    // VALIDATE INDIVIDUAL SCORE
-    // ------------------------------------------------------------
-
-    private void validateScore(
-            Integer score,
-            String label,
-            boolean submitting) {
-
-        if (score == null) {
-
-            if (submitting) {
-                throw new BusinessException(
-                        label + " score is required before submission."
-                );
-            }
-
-            return;
-        }
-
-        if (score < 1 || score > 5) {
-            throw new BusinessException(
-                    label + " score must be between 1 and 5."
-            );
-        }
-    }
-
-    // ------------------------------------------------------------
-    // APPLY REQUEST DATA
-    // ------------------------------------------------------------
-
-    private void applyRequest(
-            InterviewEvaluation evaluation,
-            InterviewEvaluationRequestDTO request) {
-
-        evaluation.setCriteriaScores(
-                request.criteriaScores() == null
-                        ? new HashMap<>()
-                        : new HashMap<>(request.criteriaScores())
-        );
-
-        // Retain legacy fields for backward compatibility.
-        evaluation.setTechnicalKnowledge(request.technicalKnowledge());
-        evaluation.setProblemSolving(request.problemSolving());
-        evaluation.setCommunication(request.communication());
-        evaluation.setRoleSpecificSkills(request.roleSpecificSkills());
-        evaluation.setProfessionalism(request.professionalism());
-
-        evaluation.setStrengths(blankToNull(request.strengths()));
-
-        evaluation.setAreasForImprovement(
-                blankToNull(request.areasForImprovement())
-        );
-
-        evaluation.setComments(blankToNull(request.comments()));
-
-        evaluation.setRecommendation(
-                request.recommendation() == null
-                        || request.recommendation().isBlank()
-                        ? null
-                        : normalizeRecommendation(request.recommendation())
-        );
-    }
-
-    // ------------------------------------------------------------
     // FIND INTERVIEW WITH COMPANY ISOLATION
     // ------------------------------------------------------------
 
@@ -793,7 +925,7 @@ public class InterviewEvaluationService {
         int total = 0;
         int count = 0;
 
-        // Calculate average using the new round-specific criteria.
+        // Calculate average using the round-specific criteria.
         for (Integer score : criteriaScores.values()) {
 
             if (score != null) {
