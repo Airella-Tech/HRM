@@ -7,8 +7,12 @@ import com.airella.hrm.exception.BusinessException;
 import com.airella.hrm.exception.ResourceNotFoundException;
 import com.airella.hrm.model.Interview;
 import com.airella.hrm.model.InterviewEvaluation;
+import com.airella.hrm.model.InterviewEvaluatorAssignment;
 import com.airella.hrm.repository.InterviewEvaluationRepository;
+import com.airella.hrm.repository.InterviewEvaluatorAssignmentRepository;
 import com.airella.hrm.repository.InterviewRepository;
+import com.airella.hrm.repository.InterviewTemplateRoundRepository;
+import com.airella.hrm.repository.InterviewTemplateCriteriaRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +52,15 @@ class InterviewEvaluationServiceTest {
 
     @Mock
     private InterviewRepository interviewRepository;
+
+    @Mock
+    private InterviewEvaluatorAssignmentRepository assignmentRepository;
+
+    @Mock
+    private InterviewTemplateRoundRepository roundRepository;
+
+    @Mock
+    private InterviewTemplateCriteriaRepository criteriaRepository;
 
     @Mock
     private AuthService authService;
@@ -105,11 +118,32 @@ class InterviewEvaluationServiceTest {
                         COMPANY_ID
                 ))
                 .thenReturn(Optional.of(interview));
+
+        // The evaluator is assigned to this interview.
+        // This is required by hasAllAssignedEvaluationsPassing().
+        lenient().when(assignmentRepository.findByCompanyIdAndInterviewId(
+                        COMPANY_ID,
+                        INTERVIEW_ID
+                ))
+                .thenReturn(List.of(createAssignedEvaluator()));
     }
 
     // ------------------------------------------------------------
-    // VALID REQUEST
+    // TEST DATA
     // ------------------------------------------------------------
+
+    private InterviewEvaluatorAssignment createAssignedEvaluator() {
+
+        InterviewEvaluatorAssignment assignment =
+                new InterviewEvaluatorAssignment();
+
+        assignment.setId(1L);
+        assignment.setCompanyId(COMPANY_ID);
+        assignment.setInterviewId(INTERVIEW_ID);
+        assignment.setEmployeeId(EVALUATOR_ID);
+
+        return assignment;
+    }
 
     private Map<String, Integer> validTechnicalCriteria() {
 
@@ -156,10 +190,6 @@ class InterviewEvaluationServiceTest {
                 "HIRE"
         );
     }
-
-    // ------------------------------------------------------------
-    // TEST DATA
-    // ------------------------------------------------------------
 
     private InterviewEvaluation submittedEvaluation(String recommendation) {
 
@@ -281,7 +311,6 @@ class InterviewEvaluationServiceTest {
 
         InterviewEvaluation existing = submittedEvaluation("HIRE");
         existing.setStatus("DRAFT");
-
         existing.setSubmittedAt(LocalDateTime.now());
 
         mockSave();
@@ -338,7 +367,6 @@ class InterviewEvaluationServiceTest {
     void saveDraft_shouldRejectCriterionFromAnotherRound() {
 
         Map<String, Integer> scores = validTechnicalCriteria();
-
         scores.put("communicationSkills", 5);
 
         InterviewEvaluationRequestDTO invalidRequest =
@@ -514,7 +542,6 @@ class InterviewEvaluationServiceTest {
     void submit_shouldRejectMissingCriteriaScore() {
 
         Map<String, Integer> scores = validTechnicalCriteria();
-
         scores.remove("technicalAssessment");
 
         InterviewEvaluationRequestDTO invalidRequest =
@@ -739,7 +766,6 @@ class InterviewEvaluationServiceTest {
     void hasPassingSubmittedEvaluation_shouldReturnFalseForDraftEvaluation() {
 
         InterviewEvaluation draft = submittedEvaluation("HIRE");
-
         draft.setStatus("DRAFT");
 
         when(evaluationRepository
@@ -760,7 +786,6 @@ class InterviewEvaluationServiceTest {
     void hasPassingSubmittedEvaluation_shouldReturnFalseWithoutSubmittedAt() {
 
         InterviewEvaluation evaluation = submittedEvaluation("HIRE");
-
         evaluation.setSubmittedAt(null);
 
         when(evaluationRepository
@@ -879,8 +904,7 @@ class InterviewEvaluationServiceTest {
         when(interviewRepository.findByIdAndCompanyId(
                 INTERVIEW_ID,
                 COMPANY_ID
-        ))
-                .thenReturn(Optional.empty());
+        )).thenReturn(Optional.empty());
 
         assertThrows(
                 ResourceNotFoundException.class,
@@ -899,8 +923,7 @@ class InterviewEvaluationServiceTest {
         when(interviewRepository.findByIdAndCompanyId(
                 INTERVIEW_ID,
                 COMPANY_ID
-        ))
-                .thenReturn(Optional.empty());
+        )).thenReturn(Optional.empty());
 
         assertThrows(
                 ResourceNotFoundException.class,
@@ -1110,10 +1133,11 @@ class InterviewEvaluationServiceTest {
         when(permissionService.currentPermissions())
                 .thenReturn(Set.of("APPLICATION_SHORTLIST"));
 
-        when(evaluationRepository.findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
-                COMPANY_ID,
-                INTERVIEW_ID
-        )).thenReturn(List.of());
+        when(evaluationRepository
+                .findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
+                        COMPANY_ID,
+                        INTERVIEW_ID
+                )).thenReturn(List.of());
 
         List<InterviewEvaluationDTO> result =
                 evaluationService.listForInterview(INTERVIEW_ID);
