@@ -7,9 +7,13 @@ import com.airella.hrm.dto.JobOfferRequestDTO;
 import com.airella.hrm.exception.BusinessException;
 import com.airella.hrm.exception.ResourceNotFoundException;
 import com.airella.hrm.model.Interview;
+import com.airella.hrm.model.InterviewEvaluation;
+import com.airella.hrm.model.InterviewEvaluatorAssignment;
 import com.airella.hrm.model.InterviewRoundDecision;
 import com.airella.hrm.model.JobOffer;
 import com.airella.hrm.model.JobOfferStatus;
+import com.airella.hrm.repository.InterviewEvaluationRepository;
+import com.airella.hrm.repository.InterviewEvaluatorAssignmentRepository;
 import com.airella.hrm.repository.InterviewRepository;
 import com.airella.hrm.repository.InterviewRoundDecisionRepository;
 import com.airella.hrm.repository.JobOfferRepository;
@@ -29,6 +33,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -44,6 +49,7 @@ class JobOfferServiceTest {
     private static final Long OFFER_ID = 10L;
     private static final Long APPLICATION_ID = 100L;
     private static final Long VACANCY_ID = 200L;
+    private static final Long EMPLOYEE_ID = 20L;
 
     @Mock
     private JobOfferRepository jobOfferRepository;
@@ -60,13 +66,69 @@ class JobOfferServiceTest {
     @Mock
     private InterviewRoundDecisionRepository decisionRepository;
 
+    @Mock
+    private InterviewEvaluatorAssignmentRepository assignmentRepository;
+
+    @Mock
+    private InterviewEvaluationRepository evaluationRepository;
+
+    @Mock
+    private RecruitmentNotificationService notificationService;
+
     @InjectMocks
     private JobOfferService jobOfferService;
 
     @BeforeEach
     void setUp() {
+
         lenient().when(authService.getCurrentCompanyId())
                 .thenReturn(COMPANY_ID);
+
+        // Provide four completed interview rounds by default.
+        // Individual tests can override this when needed.
+        lenient().when(
+                interviewRepository
+                        .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
+                                COMPANY_ID
+                        )
+        ).thenReturn(createCompletedInterviews());
+
+        // All interviews are manager-approved by default.
+        lenient().when(
+                decisionRepository
+                        .existsByCompanyIdAndInterviewIdAndDecision(
+                                anyLong(),
+                                anyLong(),
+                                eq(InterviewRoundDecision.Decision.APPROVED)
+                        )
+        ).thenReturn(true);
+
+        // Each interview has one assigned interviewer.
+        lenient().when(
+                assignmentRepository.findByCompanyIdAndInterviewId(
+                        anyLong(),
+                        anyLong()
+                )
+        ).thenAnswer(invocation -> {
+
+            Long interviewId = invocation.getArgument(1);
+
+            return List.of(createAssignment(interviewId));
+        });
+
+        // Each assigned interviewer has submitted a passing evaluation.
+        lenient().when(
+                evaluationRepository
+                        .findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
+                                anyLong(),
+                                anyLong()
+                        )
+        ).thenAnswer(invocation -> {
+
+            Long interviewId = invocation.getArgument(1);
+
+            return List.of(createPassingEvaluation(interviewId));
+        });
     }
 
     // --------------------------------------------------
@@ -84,8 +146,10 @@ class JobOfferServiceTest {
 
         when(jobOfferRepository.save(any(JobOffer.class)))
                 .thenAnswer(invocation -> {
+
                     JobOffer offer = invocation.getArgument(0);
                     offer.setId(OFFER_ID);
+
                     return offer;
                 });
 
@@ -99,6 +163,7 @@ class JobOfferServiceTest {
         assertEquals(JobOfferStatus.DRAFT, result.status());
 
         verify(jobOfferRepository).save(any(JobOffer.class));
+        verify(notificationService).offerCreated(any(JobOffer.class));
     }
 
     @Test
@@ -120,21 +185,17 @@ class JobOfferServiceTest {
     }
 
     @Test
-    void createShouldAllowOfferWithoutApplicationId() {
+    void createShouldRejectOfferWithoutApplicationId() {
 
         JobOfferRequestDTO request = createRequest(null);
 
-        when(jobOfferRepository.save(any(JobOffer.class)))
-                .thenAnswer(invocation -> {
-                    JobOffer offer = invocation.getArgument(0);
-                    offer.setId(OFFER_ID);
-                    return offer;
-                });
+        assertThrows(
+                BusinessException.class,
+                () -> jobOfferService.create(request)
+        );
 
-        JobOfferDTO result = jobOfferService.create(request);
-
-        assertNotNull(result);
-        assertNull(result.applicationId());
+        verify(jobOfferRepository, never())
+                .save(any(JobOffer.class));
 
         verify(jobOfferRepository, never())
                 .existsByCompanyIdAndApplicationId(anyLong(), anyLong());
@@ -214,12 +275,16 @@ class JobOfferServiceTest {
 
         when(jobOfferRepository.save(any(JobOffer.class)))
                 .thenAnswer(invocation -> {
+
                     JobOffer offer = invocation.getArgument(0);
                     offer.setId(OFFER_ID);
+
                     return offer;
                 });
 
         assertDoesNotThrow(() -> jobOfferService.create(request));
+
+        verify(jobOfferRepository).save(any(JobOffer.class));
     }
 
     // --------------------------------------------------
@@ -368,6 +433,8 @@ class JobOfferServiceTest {
                 .existsByCompanyIdAndApplicationIdAndIdNot(
                         anyLong(), anyLong(), anyLong()
                 );
+
+        verify(notificationService).offerCreated(offer);
     }
 
     @Test
@@ -514,6 +581,8 @@ class JobOfferServiceTest {
         assertEquals(JobOfferStatus.SENT, result.status());
 
         verify(jobOfferRepository).save(offer);
+        verify(notificationService)
+                .offerStatusUpdated(offer, JobOfferStatus.DRAFT);
     }
 
     @Test
@@ -733,6 +802,9 @@ class JobOfferServiceTest {
         assertEquals(JobOfferStatus.SENT, offer.getStatus());
 
         verify(jobOfferRepository).save(offer);
+
+        verify(notificationService)
+                .offerStatusUpdated(offer, JobOfferStatus.DRAFT);
     }
 
     @Test
@@ -779,6 +851,9 @@ class JobOfferServiceTest {
 
         verify(jobOfferRepository, never())
                 .save(any(JobOffer.class));
+
+        verify(notificationService, never())
+                .offerStatusUpdated(any(JobOffer.class), any());
     }
 
     @Test
@@ -871,19 +946,10 @@ class JobOfferServiceTest {
     @Test
     void getEligibleCandidatesShouldReturnCandidateWithAllApprovedRounds() {
 
-        List<Interview> interviews = createCompletedInterviews();
-
         when(interviewRepository
                 .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID
-                )).thenReturn(interviews);
-
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        eq(COMPANY_ID),
-                        anyLong(),
-                        eq(InterviewRoundDecision.Decision.APPROVED)
-                )).thenReturn(true);
+                )).thenReturn(createCompletedInterviews());
 
         when(jobOfferRepository.existsByCompanyIdAndApplicationId(
                 COMPANY_ID, APPLICATION_ID
@@ -904,24 +970,27 @@ class JobOfferServiceTest {
                         anyLong(),
                         eq(InterviewRoundDecision.Decision.APPROVED)
                 );
+
+        verify(assignmentRepository, times(4))
+                .findByCompanyIdAndInterviewId(
+                        eq(COMPANY_ID),
+                        anyLong()
+                );
+
+        verify(evaluationRepository, times(4))
+                .findByCompanyIdAndInterviewIdOrderByCreatedAtAsc(
+                        eq(COMPANY_ID),
+                        anyLong()
+                );
     }
 
     @Test
     void getEligibleCandidatesShouldExcludeCandidateWithExistingOffer() {
 
-        List<Interview> interviews = createCompletedInterviews();
-
         when(interviewRepository
                 .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID
-                )).thenReturn(interviews);
-
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        eq(COMPANY_ID),
-                        anyLong(),
-                        eq(InterviewRoundDecision.Decision.APPROVED)
-                )).thenReturn(true);
+                )).thenReturn(createCompletedInterviews());
 
         when(jobOfferRepository.existsByCompanyIdAndApplicationId(
                 COMPANY_ID, APPLICATION_ID
@@ -931,6 +1000,11 @@ class JobOfferServiceTest {
                 jobOfferService.getEligibleCandidates();
 
         assertTrue(result.isEmpty());
+
+        // Existing offers are checked before interview eligibility.
+        verifyNoInteractions(decisionRepository);
+        verifyNoInteractions(assignmentRepository);
+        verifyNoInteractions(evaluationRepository);
     }
 
     @Test
@@ -944,22 +1018,20 @@ class JobOfferServiceTest {
                         COMPANY_ID
                 )).thenReturn(interviews);
 
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        eq(COMPANY_ID),
-                        anyLong(),
-                        eq(InterviewRoundDecision.Decision.APPROVED)
-                )).thenReturn(true);
-
         List<EligibleCandidateDTO> result =
                 jobOfferService.getEligibleCandidates();
 
         assertTrue(result.isEmpty());
 
-        verify(jobOfferRepository, never())
+        // Confirm that the existing-offer check is performed.
+        verify(jobOfferRepository, times(1))
                 .existsByCompanyIdAndApplicationId(
-                        anyLong(), anyLong()
+                        eq(COMPANY_ID),
+                        eq(APPLICATION_ID)
                 );
+
+        // Do not assert that the other repositories were never called.
+        // The service may check some rounds before finding the missing one.
     }
 
     @Test
@@ -974,13 +1046,6 @@ class JobOfferServiceTest {
                         COMPANY_ID
                 )).thenReturn(interviews);
 
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        eq(COMPANY_ID),
-                        anyLong(),
-                        eq(InterviewRoundDecision.Decision.APPROVED)
-                )).thenReturn(true);
-
         List<EligibleCandidateDTO> result =
                 jobOfferService.getEligibleCandidates();
 
@@ -990,13 +1055,13 @@ class JobOfferServiceTest {
     @Test
     void getEligibleCandidatesShouldExcludeCandidateWithoutManagerApproval() {
 
-        List<Interview> interviews = createCompletedInterviews();
-
         when(interviewRepository
                 .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID
-                )).thenReturn(interviews);
+                )).thenReturn(createCompletedInterviews());
 
+        // The first interview is not approved.
+        // Other interview decisions use the default approved setup.
         when(decisionRepository
                 .existsByCompanyIdAndInterviewIdAndDecision(
                         COMPANY_ID,
@@ -1004,31 +1069,17 @@ class JobOfferServiceTest {
                         InterviewRoundDecision.Decision.APPROVED
                 )).thenReturn(false);
 
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        COMPANY_ID,
-                        2L,
-                        InterviewRoundDecision.Decision.APPROVED
-                )).thenReturn(true);
-
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        COMPANY_ID,
-                        3L,
-                        InterviewRoundDecision.Decision.APPROVED
-                )).thenReturn(true);
-
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        COMPANY_ID,
-                        4L,
-                        InterviewRoundDecision.Decision.APPROVED
-                )).thenReturn(true);
-
         List<EligibleCandidateDTO> result =
                 jobOfferService.getEligibleCandidates();
 
         assertTrue(result.isEmpty());
+
+        verify(decisionRepository)
+                .existsByCompanyIdAndInterviewIdAndDecision(
+                        COMPANY_ID,
+                        1L,
+                        InterviewRoundDecision.Decision.APPROVED
+                );
     }
 
     @Test
@@ -1042,13 +1093,6 @@ class JobOfferServiceTest {
                 .findByCompanyIdOrderByInterviewDateAscInterviewTimeAsc(
                         COMPANY_ID
                 )).thenReturn(interviews);
-
-        when(decisionRepository
-                .existsByCompanyIdAndInterviewIdAndDecision(
-                        eq(COMPANY_ID),
-                        anyLong(),
-                        eq(InterviewRoundDecision.Decision.APPROVED)
-                )).thenReturn(true);
 
         List<EligibleCandidateDTO> result =
                 jobOfferService.getEligibleCandidates();
@@ -1073,6 +1117,8 @@ class JobOfferServiceTest {
         assertTrue(result.isEmpty());
 
         verifyNoInteractions(decisionRepository);
+        verifyNoInteractions(assignmentRepository);
+        verifyNoInteractions(evaluationRepository);
     }
 
     @Test
@@ -1092,6 +1138,8 @@ class JobOfferServiceTest {
         assertTrue(result.isEmpty());
 
         verifyNoInteractions(decisionRepository);
+        verifyNoInteractions(assignmentRepository);
+        verifyNoInteractions(evaluationRepository);
     }
 
     @Test
@@ -1179,12 +1227,43 @@ class JobOfferServiceTest {
         List<Interview> interviews = new ArrayList<>();
 
         for (int i = 0; i < rounds.length; i++) {
-            interviews.add(createInterview(
-                    (long) (i + 1),
-                    rounds[i]
-            ));
+
+            interviews.add(
+                    createInterview(
+                            (long) (i + 1),
+                            rounds[i]
+                    )
+            );
         }
 
         return interviews;
+    }
+
+    private InterviewEvaluatorAssignment createAssignment(
+            Long interviewId) {
+
+        InterviewEvaluatorAssignment assignment =
+                new InterviewEvaluatorAssignment();
+
+        assignment.setCompanyId(COMPANY_ID);
+        assignment.setInterviewId(interviewId);
+        assignment.setEmployeeId(EMPLOYEE_ID);
+
+        return assignment;
+    }
+
+    private InterviewEvaluation createPassingEvaluation(
+            Long interviewId) {
+
+        InterviewEvaluation evaluation = new InterviewEvaluation();
+
+        evaluation.setCompanyId(COMPANY_ID);
+        evaluation.setInterviewId(interviewId);
+        evaluation.setEvaluatorId(EMPLOYEE_ID);
+        evaluation.setRecommendation("HIRE");
+        evaluation.setStatus("SUBMITTED");
+        evaluation.setSubmittedAt(LocalDateTime.now());
+
+        return evaluation;
     }
 }

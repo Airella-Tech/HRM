@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   Plus,
@@ -14,6 +15,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { PageLayout } from "../../components/PageLayout";
 import { recruitmentApi } from "../../services/api";
+import StatCard from "../../components/StatCard";
 
 const emptyForm = {
   name: "",
@@ -50,6 +52,7 @@ function PhysicalLocations() {
   const loadLocations = useCallback(async (showRefresh = false) => {
     if (showRefresh) setRefreshing(true);
     else setLoading(true);
+
     setError("");
 
     try {
@@ -82,7 +85,7 @@ function PhysicalLocations() {
       ]
         .join(" ")
         .toLowerCase()
-        .includes(query)
+        .includes(query),
     );
   }, [locations, search]);
 
@@ -122,7 +125,10 @@ function PhysicalLocations() {
       return;
     }
 
-    if (!Number.isInteger(locationData.capacity) || locationData.capacity < 1) {
+    if (
+      !Number.isInteger(locationData.capacity) ||
+      locationData.capacity < 1
+    ) {
       window.alert("Capacity must be a whole number greater than zero.");
       return;
     }
@@ -172,43 +178,37 @@ function PhysicalLocations() {
   };
 
   const activeCount = locations.filter(
-    (location) => location.status === "Active"
+    (location) => location.status === "Active",
   ).length;
 
   return (
-    <PageLayout role="recruiter" activePage="Interviews">
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800">
-              Physical Interview Locations
-            </h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Manage rooms and physical locations used for interviews.
-            </p>
-          </div>
+    <PageLayout
+      role="recruiter"
+      activePage="Interviews"
+      title="Physical Interview Locations"
+      subtitle="Manage rooms and physical locations used for interviews."
+      actions={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/recruitment/shortlisted-candidates")}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+          >
+            Back
+          </button>
 
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => navigate("/recruitment/shortlisted-candidates")}
-              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              Back
-            </button>
-
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-700"
-            >
-              <Plus size={17} />
-              Add Physical Location
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-700"
+          >
+            <Plus size={16} />
+            Add Physical Location
+          </button>
         </div>
-
+      }
+    >
+      <div className="space-y-6">
         {/* Error message */}
         {error && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -226,40 +226,24 @@ function PhysicalLocations() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Total Locations
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-800">
-                  {locations.length}
-                </p>
-              </div>
-              <div className="rounded-xl bg-primary-50 p-3 text-primary-600">
-                <MapPin size={23} />
-              </div>
-            </div>
-          </div>
+          <StatCard
+            label="Total Locations"
+            value={loading ? "-" : locations.length}
+            caption="All registered interview locations"
+            icon={MapPin}
+            tone="primary"
+          />
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-slate-500">
-                  Active Locations
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-800">
-                  {activeCount}
-                </p>
-              </div>
-              <div className="rounded-xl bg-emerald-50 p-3 text-emerald-600">
-                <DoorOpen size={23} />
-              </div>
-            </div>
-          </div>
+          <StatCard
+            label="Active Locations"
+            value={loading ? "-" : activeCount}
+            caption="Available interview locations"
+            icon={DoorOpen}
+            tone="green"
+          />
         </div>
 
-        {/* Search */}
+        {/* Search and refresh */}
         <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full max-w-md">
             <Search
@@ -274,6 +258,7 @@ function PhysicalLocations() {
               className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
             />
           </div>
+
           <button
             type="button"
             onClick={() => loadLocations(true)}
@@ -291,7 +276,10 @@ function PhysicalLocations() {
         {/* Locations list */}
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white px-6 py-14 text-center">
-            <RefreshCw className="mx-auto animate-spin text-primary-600" size={30} />
+            <RefreshCw
+              className="mx-auto animate-spin text-primary-600"
+              size={30}
+            />
             <p className="mt-3 text-sm text-slate-500">
               Loading physical locations...
             </p>
@@ -307,6 +295,7 @@ function PhysicalLocations() {
                 ? "Try another search term."
                 : "Add an interview room to get started."}
             </p>
+
             {!search && (
               <button
                 type="button"
@@ -330,6 +319,7 @@ function PhysicalLocations() {
                     <div className="rounded-xl bg-primary-50 p-3 text-primary-600">
                       <Building2 size={22} />
                     </div>
+
                     <div className="min-w-0">
                       <h3 className="truncate font-semibold text-slate-800">
                         {location.name}
@@ -354,12 +344,16 @@ function PhysicalLocations() {
                 <div className="mt-5 space-y-3 text-sm text-slate-600">
                   <div className="flex items-center gap-2">
                     <MapPin size={16} className="text-slate-400" />
-                    <span>{location.building || "Building not specified"}</span>
+                    <span>
+                      {location.building || "Building not specified"}
+                    </span>
                   </div>
+
                   <div className="flex items-center gap-2">
                     <Users size={16} className="text-slate-400" />
                     <span>Capacity: {location.capacity} people</span>
                   </div>
+
                   {location.description && (
                     <p className="border-t border-slate-100 pt-3 text-slate-500">
                       {location.description}
@@ -376,6 +370,7 @@ function PhysicalLocations() {
                     <Pencil size={15} />
                     Edit
                   </button>
+
                   <button
                     type="button"
                     onClick={() => handleDelete(location.id)}
@@ -403,12 +398,15 @@ function PhysicalLocations() {
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-800">
-                  {editingId ? "Edit Physical Location" : "Add Physical Location"}
+                  {editingId
+                    ? "Edit Physical Location"
+                    : "Add Physical Location"}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   Enter the interview room details.
                 </p>
               </div>
+
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
@@ -443,7 +441,9 @@ function PhysicalLocations() {
                     required
                     maxLength={200}
                     value={form.building}
-                    onChange={(event) => updateField("building", event.target.value)}
+                    onChange={(event) =>
+                      updateField("building", event.target.value)
+                    }
                     placeholder="e.g. Main Building"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   />
@@ -456,7 +456,9 @@ function PhysicalLocations() {
                   <input
                     maxLength={50}
                     value={form.roomNumber}
-                    onChange={(event) => updateField("roomNumber", event.target.value)}
+                    onChange={(event) =>
+                      updateField("roomNumber", event.target.value)
+                    }
                     placeholder="e.g. Room 204"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   />
@@ -474,7 +476,9 @@ function PhysicalLocations() {
                     min="1"
                     step="1"
                     value={form.capacity}
-                    onChange={(event) => updateField("capacity", event.target.value)}
+                    onChange={(event) =>
+                      updateField("capacity", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   />
                 </div>
@@ -485,7 +489,9 @@ function PhysicalLocations() {
                   </label>
                   <select
                     value={form.status}
-                    onChange={(event) => updateField("status", event.target.value)}
+                    onChange={(event) =>
+                      updateField("status", event.target.value)
+                    }
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   >
                     <option value="Active">Active</option>
@@ -502,7 +508,9 @@ function PhysicalLocations() {
                   rows={3}
                   maxLength={2000}
                   value={form.description}
-                  onChange={(event) => updateField("description", event.target.value)}
+                  onChange={(event) =>
+                    updateField("description", event.target.value)
+                  }
                   placeholder="Optional details about this location..."
                   className="w-full resize-none rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                 />
@@ -517,6 +525,7 @@ function PhysicalLocations() {
                 >
                   Cancel
                 </button>
+
                 <button
                   type="submit"
                   disabled={saving}

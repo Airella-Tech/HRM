@@ -1,3 +1,4 @@
+
 import RecruitmentModal, { ModalButton } from "./components/RecruitmentModal";
 import ViewButton from "./components/ViewButton";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -30,64 +31,6 @@ const ROUND_ORDER = [
   "Hiring Manager Interview",
   "Final Interview",
 ];
-
-// Round-specific criteria.
-// These keys must exactly match the backend InterviewEvaluationService.
-const ROUND_CRITERIA = {
-  "TECHNICAL INTERVIEW": [
-    { key: "programmingKnowledge", label: "Programming Knowledge" },
-    { key: "technicalSkills", label: "Technical Skills" },
-    { key: "problemSolvingAbility", label: "Problem-Solving Ability" },
-    {
-      key: "codingAndLogicalThinking",
-      label: "Coding & Logical Thinking",
-    },
-    { key: "practicalExperience", label: "Practical Experience" },
-    {
-      key: "technicalAssessment",
-      label: "Overall Technical Assessment",
-    },
-  ],
-
-  "HR INTERVIEW": [
-    { key: "communicationSkills", label: "Communication Skills" },
-    { key: "confidence", label: "Confidence" },
-    { key: "teamwork", label: "Teamwork" },
-    { key: "adaptability", label: "Adaptability" },
-    {
-      key: "salaryExpectationsAndCulturalFit",
-      label: "Salary Expectations & Cultural Fit",
-    },
-    {
-      key: "behaviouralAssessment",
-      label: "Behavioural Assessment",
-    },
-  ],
-
-  "HIRING MANAGER INTERVIEW": [
-    { key: "roleSpecificKnowledge", label: "Role-Specific Knowledge" },
-    { key: "decisionMaking", label: "Decision-Making" },
-    { key: "leadershipOwnership", label: "Leadership & Ownership" },
-    {
-      key: "relevantWorkExperience",
-      label: "Relevant Work Experience",
-    },
-    { key: "jobRoleSuitability", label: "Job Role Suitability" },
-    { key: "strategicThinking", label: "Strategic Thinking" },
-  ],
-
-  "FINAL INTERVIEW": [
-    { key: "overallSuitability", label: "Overall Suitability" },
-    { key: "careerGoals", label: "Career Goals" },
-    { key: "longTermCommitment", label: "Long-Term Commitment" },
-    { key: "professionalAttitude", label: "Professional Attitude" },
-    {
-      key: "finalHiringRecommendation",
-      label: "Final Hiring Recommendation",
-    },
-    { key: "finalAssessment", label: "Final Assessment" },
-  ],
-};
 
 const RECOMMENDATIONS = {
   STRONG_HIRE: "Strong Hire",
@@ -188,10 +131,6 @@ const normalizeRoundName = (round) =>
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ");
 
-const getCriteriaForRound = (round) => {
-  return ROUND_CRITERIA[normalizeRoundName(round)] || [];
-};
-
 const getInterviewStatus = (interview) =>
   String(
     getValue(interview?.status, interview?.interviewStatus, ""),
@@ -242,7 +181,7 @@ const getRecommendation = (evaluation) => {
    SCORE HELPERS
 ------------------------------------------------------- */
 
-// Supports both the new criteriaScores JSON map and old records.
+// Supports dynamic criteriaScores and older evaluation records.
 const getScore = (evaluation, criterion) => {
   let scores = evaluation?.criteriaScores;
 
@@ -256,7 +195,8 @@ const getScore = (evaluation, criterion) => {
     }
   }
 
-  // New backend format.
+  // Dynamic backend format.
+  // The key must match the criterionKey from the assigned template.
   const value = scores?.[criterion.key];
 
   if (value !== undefined && value !== null && value !== "") {
@@ -479,6 +419,9 @@ export default function InterviewEvaluationReview() {
   const [evaluationsByInterview, setEvaluationsByInterview] = useState({});
   const [decisionsByInterview, setDecisionsByInterview] = useState({});
 
+  // Dynamic criteria loaded from each interview's assigned template version.
+  const [criteriaByInterview, setCriteriaByInterview] = useState({});
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -496,7 +439,7 @@ export default function InterviewEvaluationReview() {
   const [submittingDecision, setSubmittingDecision] = useState(false);
 
   /* -------------------------------------------------------
-     LOAD INTERVIEWS, EVALUATIONS AND DECISIONS
+     LOAD INTERVIEWS, DYNAMIC CRITERIA, EVALUATIONS AND DECISIONS
   ------------------------------------------------------- */
 
   const loadData = useCallback(async (showRefresh = false) => {
@@ -546,11 +489,152 @@ export default function InterviewEvaluationReview() {
         }),
       );
 
+      // 3. Load dynamic criteria from each vacancy's assigned template version.
+      //
+      // Cache template versions by vacancy ID so multiple interviews
+      // for the same vacancy do not repeat the same API requests.
+      const templateVersionCache = new Map();
+
+      const criteriaResults = await Promise.all(
+        detailedInterviews.map(async (interview) => {
+          const interviewId = getInterviewId(interview);
+
+          const vacancyId = getValue(
+            interview?.vacancyId,
+            interview?.vacancy?.id,
+            interview?.jobVacancyId,
+            interview?.jobVacancy?.id,
+            interview?.application?.vacancyId,
+            interview?.application?.vacancy?.id,
+          );
+
+          if (!interviewId) {
+            return null;
+          }
+
+          if (!vacancyId) {
+            console.warn(
+              `Vacancy ID not found for interview ${interviewId}.`,
+            );
+
+            return [String(interviewId), []];
+          }
+
+          try {
+            const vacancyKey = String(vacancyId);
+
+            let versionPromise = templateVersionCache.get(vacancyKey);
+
+            if (!versionPromise) {
+              versionPromise = (async () => {
+                // Get the template assigned to this vacancy.
+                const assignmentResponse =
+                  await recruitmentApi.getVacancyInterviewTemplate(
+                    vacancyId,
+                  );
+
+                const assignmentData = unwrapApiData(assignmentResponse);
+
+                // The confirmed assignment response contains templateVersionId.
+                const versionId = assignmentData?.templateVersionId;
+
+                if (!versionId) {
+                  console.warn(
+                    `No template version assigned to vacancy ${vacancyId}.`,
+                    assignmentData,
+                  );
+
+                  return [];
+                }
+
+                // Fetch the exact version assigned to the vacancy.
+                const versionResponse =
+                  await recruitmentApi.getInterviewTemplateVersion(
+                    versionId,
+                  );
+
+                const versionData = unwrapApiData(versionResponse);
+
+                // Return the rounds from the assigned template version.
+                return Array.isArray(versionData?.rounds)
+                  ? versionData.rounds
+                  : [];
+              })();
+
+              templateVersionCache.set(vacancyKey, versionPromise);
+            }
+
+            const templateRounds = await versionPromise;
+
+            // Find the template round matching this interview.
+            const currentRound = templateRounds.find(
+              (round) =>
+                normalizeRoundName(round?.roundName) ===
+                normalizeRoundName(getRoundName(interview)),
+            );
+
+            if (
+              !currentRound ||
+              !Array.isArray(currentRound.criteria)
+            ) {
+              console.warn(
+                `No matching template criteria found for interview ${interviewId}.`,
+                {
+                  interviewRound: getRoundName(interview),
+                  availableTemplateRounds: templateRounds.map(
+                    (round) => round.roundName,
+                  ),
+                },
+              );
+
+              return [String(interviewId), []];
+            }
+
+            // Convert backend criteria into the format used by the UI.
+            const criteria = [...currentRound.criteria]
+              .sort(
+                (a, b) =>
+                  (a.displayOrder ?? 0) - (b.displayOrder ?? 0),
+              )
+              .map((criterion) => ({
+                key: criterion.criteriaKey,
+                label: criterion.criteriaName,
+                description: criterion.description || "",
+                required: criterion.required,
+                displayOrder: criterion.displayOrder,
+              }))
+              .filter(
+                (criterion) => criterion.key && criterion.label,
+              );
+
+            console.log(
+              `Dynamic criteria loaded for interview ${interviewId}:`,
+              criteria,
+            );
+
+            return [String(interviewId), criteria];
+          } catch (criteriaError) {
+            console.error(
+              `Could not load template criteria for interview ${interviewId}:`,
+              criteriaError,
+            );
+
+            return [String(interviewId), []];
+          }
+        }),
+      );
+
+      // Store criteria separately for each interview.
+      setCriteriaByInterview(
+        Object.fromEntries(criteriaResults.filter(Boolean)),
+      );
+
       setInterviews(detailedInterviews);
 
-      const completedInterviews = detailedInterviews.filter(isCompleted);
+      const completedInterviews =
+        detailedInterviews.filter(isCompleted);
 
-      // 3. Load evaluations for completed interviews.
+      // 4. Load evaluations for completed interviews.
       const evaluationResults = await Promise.all(
         completedInterviews.map(async (interview) => {
           const id = getInterviewId(interview);
@@ -573,7 +657,7 @@ export default function InterviewEvaluationReview() {
         }),
       );
 
-      // 4. Load manager decisions.
+      // 5. Load manager decisions.
       const decisionResults = await Promise.all(
         completedInterviews.map(async (interview) => {
           const id = getInterviewId(interview);
@@ -739,6 +823,10 @@ export default function InterviewEvaluationReview() {
 
   const selectedEvaluations = selectedId
     ? evaluationsByInterview[selectedId] || []
+    : [];
+
+  const selectedCriteria = selectedId
+    ? criteriaByInterview[selectedId] || []
     : [];
 
   const decision = selectedId
@@ -940,7 +1028,6 @@ export default function InterviewEvaluationReview() {
     >
       <>
         <div className="space-y-6">
-
           {/* Error message */}
           {error && (
             <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
@@ -1209,7 +1296,7 @@ export default function InterviewEvaluationReview() {
         ================================================= */}
 
         {selectedInterview && (
-                    <RecruitmentModal
+          <RecruitmentModal
             open
             onClose={closeReview}
             size="2xl"
@@ -1222,8 +1309,6 @@ export default function InterviewEvaluationReview() {
             }
           >
             <div className="space-y-6">
-              
-
               {/* Modal content */}
               <div className="space-y-6">
                 {/* Interview summary */}
@@ -1297,10 +1382,8 @@ export default function InterviewEvaluationReview() {
                         const expanded =
                           expandedEvaluations[evaluationId] ?? true;
 
-                        // Select criteria using the current interview round.
-                        const roundCriteria = getCriteriaForRound(
-                          getRoundName(selectedInterview),
-                        );
+                        // Get criteria loaded for this specific interview.
+                        const roundCriteria = selectedCriteria;
 
                         return (
                           <div
@@ -1372,10 +1455,12 @@ export default function InterviewEvaluationReview() {
 
                                   {roundCriteria.length === 0 ? (
                                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-                                      Could not identify the evaluation
+                                      Could not load dynamic evaluation
                                       criteria for this interview round:
                                       {" "}
                                       {getRoundName(selectedInterview)}.
+                                      Please check the browser console for
+                                      template-loading errors.
                                     </div>
                                   ) : (
                                     <div className="space-y-3">
@@ -1398,9 +1483,17 @@ export default function InterviewEvaluationReview() {
                                             key={criterion.key}
                                             className="flex flex-col gap-2 rounded-lg border border-slate-100 p-3 sm:flex-row sm:items-center sm:justify-between"
                                           >
-                                            <span className="text-sm font-medium text-slate-700">
-                                              {criterion.label}
-                                            </span>
+                                            <div>
+                                              <span className="text-sm font-medium text-slate-700">
+                                                {criterion.label}
+                                              </span>
+
+                                              {criterion.description && (
+                                                <p className="mt-1 text-xs text-slate-500">
+                                                  {criterion.description}
+                                                </p>
+                                              )}
+                                            </div>
 
                                             <div className="flex items-center gap-3">
                                               <div className="flex gap-1">
@@ -1660,8 +1753,6 @@ export default function InterviewEvaluationReview() {
                   )}
                 </div>
               </div>
-
-              
             </div>
           </RecruitmentModal>
         )}

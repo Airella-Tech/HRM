@@ -1,4 +1,4 @@
-/**
+﻿/**
  * ============================================================
  *  HRM Frontend â€” Centralized API Service
  * ============================================================
@@ -60,7 +60,8 @@ async function parseErrorMessage(res) {
 // â”€â”€â”€ Shared fetch helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function request(method, url, body = null) {
   const token = localStorage.getItem("token");
-  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+  const isFormData =
+    typeof FormData !== "undefined" && body instanceof FormData;
   const headers = {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
@@ -80,6 +81,11 @@ async function request(method, url, body = null) {
     if (!res.ok) {
       const errText = await parseErrorMessage(res);
       throw new Error(errText);
+    }
+
+    // Handle successful responses without a response body
+    if (res.status === 204) {
+      return null;
     }
 
     return await res.json();
@@ -599,54 +605,177 @@ export const recruitmentApi = {
 
   // â”€â”€ Vacancies (Member 1) â”€â”€
   getVacancies: (status) =>
-    request("GET", `${RECRUITMENT_URL}/recruitment/jobs${status ? `?status=${encodeURIComponent(status)}` : ""}`),
-  getVacancy: (id) => request("GET", `${RECRUITMENT_URL}/recruitment/jobs/${id}`),
-    getAuditLogs: () => request("GET", `${RECRUITMENT_URL}/recruitment/audit-logs`),
-    // Notifications (vacancy events)
-  getNotifications: () => request("GET", `${RECRUITMENT_URL}/recruitment/notifications`),
-  markNotificationRead: (id) => request("PUT", `${RECRUITMENT_URL}/recruitment/notifications/${id}/read`),
-  markAllNotificationsRead: () => request("PUT", `${RECRUITMENT_URL}/recruitment/notifications/read-all`),
-  createVacancy: (data) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs`, data),
-  updateVacancy: (id, data) => request("PUT", `${RECRUITMENT_URL}/recruitment/jobs/${id}`, data),
-  deleteVacancy: (id) => request("DELETE", `${RECRUITMENT_URL}/recruitment/jobs/${id}`),
-    submitVacancy: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/submit`),
-  approveVacancy: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/approve`),
-  rejectVacancy: (id, reason) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/reject`, { reason }),
-    publishVacancy: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/publish`),
-  closeVacancy: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/close`),
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/jobs${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+    ),
+  getVacancy: (id) =>
+    request("GET", `${RECRUITMENT_URL}/recruitment/jobs/${id}`),
+  getAuditLogs: () =>
+    request("GET", `${RECRUITMENT_URL}/recruitment/audit-logs`),
+  // Notifications (vacancy events)
+  getNotifications: () =>
+    request("GET", `${RECRUITMENT_URL}/recruitment/notifications`),
+  markNotificationRead: (id) =>
+    request("PUT", `${RECRUITMENT_URL}/recruitment/notifications/${id}/read`),
+  markAllNotificationsRead: () =>
+    request("PUT", `${RECRUITMENT_URL}/recruitment/notifications/read-all`),
+  createVacancy: (data) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs`, data),
+  updateVacancy: (id, data) =>
+    request("PUT", `${RECRUITMENT_URL}/recruitment/jobs/${id}`, data),
+  deleteVacancy: (id) =>
+    request("DELETE", `${RECRUITMENT_URL}/recruitment/jobs/${id}`),
+  submitVacancy: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/submit`),
+  approveVacancy: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/approve`),
+  rejectVacancy: (id, reason) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/reject`, {
+      reason,
+    }),
+  publishVacancy: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/publish`),
+  closeVacancy: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/close`),
   // Recruitment After-Process Vacancy Removal & Restoration
-  removeVacancyFromApplications: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-applications`),
-  restoreVacancyToApplications: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-applications`),
-  removeVacancyFromShortlist: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-shortlist`),
-  restoreVacancyToShortlist: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-shortlist`),
-  removeVacancyFromReview: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-review`),
-  restoreVacancyToReview: (id) => request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-review`),
+  removeVacancyFromApplications: (id) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-applications`,
+    ),
+  restoreVacancyToApplications: (id) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-applications`,
+    ),
+  removeVacancyFromShortlist: (id) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-shortlist`,
+    ),
+  restoreVacancyToShortlist: (id) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-shortlist`,
+    ),
+  removeVacancyFromReview: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/remove-review`),
+  restoreVacancyToReview: (id) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/jobs/${id}/restore-review`),
 
   // ── Applications & Candidate Management (Member 2) ──
   getApplications: (params) => {
     const qs = params ? `?${new URLSearchParams(params).toString()}` : "";
     return request("GET", `${RECRUITMENT_URL}/recruitment/applications${qs}`);
   },
-  getApplication: (id) => request("GET", `${RECRUITMENT_URL}/recruitment/applications/${id}`),
-  screenApplication: (id, data) => request("PUT", `${RECRUITMENT_URL}/recruitment/applications/${id}/screen`, data),
-  shortlistCandidate: (id, notes) => request("POST", `${RECRUITMENT_URL}/recruitment/applications/${id}/shortlist`, { notes }),
-  rejectCandidate: (id, reason) => request("POST", `${RECRUITMENT_URL}/recruitment/applications/${id}/reject`, { reason }),
-  autoShortlist: (threshold) => request("POST", `${RECRUITMENT_URL}/recruitment/applications/auto-shortlist`, { threshold }),
-  getResumeDownloadUrl: (id) => `${RECRUITMENT_URL}/recruitment/applications/${id}/resume`,
-  downloadResume: (id) =>
-  requestBlob(
+  getApplication: (id) =>
+    request("GET", `${RECRUITMENT_URL}/recruitment/applications/${id}`),
+  screenApplication: (id, data) =>
+    request(
+      "PUT",
+      `${RECRUITMENT_URL}/recruitment/applications/${id}/screen`,
+      data,
+    ),
+  shortlistCandidate: (id, notes) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/applications/${id}/shortlist`,
+      { notes },
+    ),
+  rejectCandidate: (id, reason) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/applications/${id}/reject`,
+      { reason },
+    ),
+  autoShortlist: (threshold) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/applications/auto-shortlist`,
+      { threshold },
+    ),
+  getResumeDownloadUrl: (id) =>
     `${RECRUITMENT_URL}/recruitment/applications/${id}/resume`,
-  ),
+  downloadResume: (id) =>
+    requestBlob(`${RECRUITMENT_URL}/recruitment/applications/${id}/resume`),
 
   // â”€â”€ Interviews, offers, reports  â”€â”€
 
-// Get shortlisted candidates from the recruitment database
-// Uses the existing applications endpoint with a status filter.
-getShortlistedApplications: () =>
-  request(
-    "GET",
-    `${RECRUITMENT_URL}/recruitment/applications?status=SHORTLISTED`,
-  ),
+  // Get shortlisted candidates from the recruitment database
+  // Uses the existing applications endpoint with a status filter.
+  getShortlistedApplications: () =>
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/applications?status=SHORTLISTED`,
+    ),
+
+
+  // ============================================================
+  // INTERVIEW TEMPLATES
+  // ============================================================
+
+  // Get all interview templates
+  getInterviewTemplates: () =>
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/interview-templates`,
+    ),
+
+  // Get one interview template
+  getInterviewTemplate: (templateId) =>
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/${templateId}`,
+    ),
+
+  // Create a new interview template
+  createInterviewTemplate: (data) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/interview-templates`,
+      data,
+    ),
+
+  // Update an interview template (creates a new version)
+  updateInterviewTemplate: (templateId, data) =>
+    request(
+      "PUT",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/${templateId}`,
+      data,
+    ),
+
+  // Deactivate an interview template
+  deactivateInterviewTemplate: (templateId) =>
+    request(
+      "DELETE",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/${templateId}`,
+    ),
+
+  // Assign or reassign a template to an existing vacancy
+  assignInterviewTemplateToVacancy: (vacancyId, templateId) =>
+    request(
+      "PUT",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/vacancies/${vacancyId}/assign`,
+      { templateId },
+    ),
+
+  // Get the template assigned to a vacancy.
+  // Returns null when the vacancy has no assigned template (HTTP 204).
+  getVacancyInterviewTemplate: async (vacancyId) => {
+    return request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/vacancies/${vacancyId}`,
+    );
+  },
+
+  // Get a specific interview-template version
+  getInterviewTemplateVersion: (versionId) =>
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/interview-templates/versions/${versionId}`,
+    ),
+
 
   // ============================================================
   // INTERVIEWS
@@ -711,8 +840,6 @@ getShortlistedApplications: () =>
       data,
     ),
 
-
-
   // Update only the interview status.
   updateInterviewStatus: (interviewId, status) =>
     request(
@@ -756,52 +883,43 @@ getShortlistedApplications: () =>
       `${RECRUITMENT_URL}/recruitment/interview-emails/${id}/retry`,
     ),
 
-    // ============================================================
-// PHYSICAL INTERVIEW LOCATIONS
-// ============================================================
+  // ============================================================
+  // PHYSICAL INTERVIEW LOCATIONS
+  // ============================================================
 
-// Get all physical locations.
-// Optional status: Active or Inactive.
-getPhysicalLocations: (status) => {
-  const query = status
-    ? `?status=${encodeURIComponent(status)}`
-    : "";
+  // Get all physical locations.
+  // Optional status: Active or Inactive.
+  getPhysicalLocations: (status) => {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
 
-  return request(
-    "GET",
-    `${RECRUITMENT_URL}/recruitment/physical-locations${query}`,
-  );
-},
+    return request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/physical-locations${query}`,
+    );
+  },
 
-// Get one physical location.
-getPhysicalLocation: (id) =>
-  request(
-    "GET",
-    `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`,
-  ),
+  // Get one physical location.
+  getPhysicalLocation: (id) =>
+    request("GET", `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`),
 
-// Create a physical location.
-createPhysicalLocation: (data) =>
-  request(
-    "POST",
-    `${RECRUITMENT_URL}/recruitment/physical-locations`,
-    data,
-  ),
+  // Create a physical location.
+  createPhysicalLocation: (data) =>
+    request("POST", `${RECRUITMENT_URL}/recruitment/physical-locations`, data),
 
-// Update a physical location.
-updatePhysicalLocation: (id, data) =>
-  request(
-    "PUT",
-    `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`,
-    data,
-  ),
+  // Update a physical location.
+  updatePhysicalLocation: (id, data) =>
+    request(
+      "PUT",
+      `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`,
+      data,
+    ),
 
-// Deactivate a physical location.
-deletePhysicalLocation: (id) =>
-  request(
-    "DELETE",
-    `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`,
-  ),
+  // Deactivate a physical location.
+  deletePhysicalLocation: (id) =>
+    request(
+      "DELETE",
+      `${RECRUITMENT_URL}/recruitment/physical-locations/${id}`,
+    ),
 
   // ============================================================
   // INTERVIEW EVALUATIONS
@@ -852,20 +970,20 @@ deletePhysicalLocation: (id) =>
       `${RECRUITMENT_URL}/recruitment/interviews/${interviewId}/evaluations`,
     ),
 
-    // Get the Recruitment Manager's decision for an interview round.
-getInterviewDecision: (interviewId) =>
-  request(
-    "GET",
-    `${RECRUITMENT_URL}/recruitment/interviews/${interviewId}/decision`,
-  ),
+  // Get the Recruitment Manager's decision for an interview round.
+  getInterviewDecision: (interviewId) =>
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/interviews/${interviewId}/decision`,
+    ),
 
   // Submit the Recruitment Manager's decision for an interview round.
-decideInterviewRound: (interviewId, data) =>
-  request(
-    "POST",
-    `${RECRUITMENT_URL}/recruitment/interviews/${interviewId}/decision`,
-    data,
-  ),
+  decideInterviewRound: (interviewId, data) =>
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/interviews/${interviewId}/decision`,
+      data,
+    ),
   // ============================================================
   // JOB OFFERS
   // ============================================================
@@ -879,33 +997,19 @@ decideInterviewRound: (interviewId, data) =>
 
   // Get all job offers.
   getJobOffers: () =>
-    request(
-      "GET",
-      `${RECRUITMENT_URL}/recruitment/job-offers`,
-    ),
+    request("GET", `${RECRUITMENT_URL}/recruitment/job-offers`),
 
   // Get one job offer.
   getJobOffer: (id) =>
-    request(
-      "GET",
-      `${RECRUITMENT_URL}/recruitment/job-offers/${id}`,
-    ),
+    request("GET", `${RECRUITMENT_URL}/recruitment/job-offers/${id}`),
 
   // Create a job offer.
   createJobOffer: (data) =>
-    request(
-      "POST",
-      `${RECRUITMENT_URL}/recruitment/job-offers`,
-      data,
-    ),
+    request("POST", `${RECRUITMENT_URL}/recruitment/job-offers`, data),
 
   // Update a job offer.
   updateJobOffer: (id, data) =>
-    request(
-      "PUT",
-      `${RECRUITMENT_URL}/recruitment/job-offers/${id}`,
-      data,
-    ),
+    request("PUT", `${RECRUITMENT_URL}/recruitment/job-offers/${id}`, data),
 
   // Update job offer status.
   updateJobOfferStatus: (id, status) =>
@@ -923,26 +1027,44 @@ decideInterviewRound: (interviewId, data) =>
 
   // Delete a draft job offer.
   deleteJobOffer: (id) =>
-    request(
-      "DELETE",
-      `${RECRUITMENT_URL}/recruitment/job-offers/${id}`,
-    ),
+    request("DELETE", `${RECRUITMENT_URL}/recruitment/job-offers/${id}`),
   // ── Configurable Screening & Automatic Shortlisting ──
   getScreeningConfig: (vacancyId) =>
-    request("GET", `${RECRUITMENT_URL}/recruitment/screening/config/${vacancyId}`),
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/screening/config/${vacancyId}`,
+    ),
   saveScreeningConfig: (vacancyId, data) =>
-    request("PUT", `${RECRUITMENT_URL}/recruitment/screening/config/${vacancyId}`, data),
+    request(
+      "PUT",
+      `${RECRUITMENT_URL}/recruitment/screening/config/${vacancyId}`,
+      data,
+    ),
   evaluateCandidate: (applicationId) =>
-    request("POST", `${RECRUITMENT_URL}/recruitment/screening/evaluate/${applicationId}`),
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/screening/evaluate/${applicationId}`,
+    ),
   evaluateVacancy: (vacancyId) =>
-    request("POST", `${RECRUITMENT_URL}/recruitment/screening/evaluate-vacancy/${vacancyId}`),
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/screening/evaluate-vacancy/${vacancyId}`,
+    ),
   rescreenVacancy: (vacancyId) =>
-    request("POST", `${RECRUITMENT_URL}/recruitment/screening/rescreen-vacancy/${vacancyId}`),
+    request(
+      "POST",
+      `${RECRUITMENT_URL}/recruitment/screening/rescreen-vacancy/${vacancyId}`,
+    ),
   getScreeningResult: (applicationId) =>
-    request("GET", `${RECRUITMENT_URL}/recruitment/screening/results/${applicationId}`),
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/screening/results/${applicationId}`,
+    ),
   getVacancyScreeningResults: (vacancyId) =>
-    request("GET", `${RECRUITMENT_URL}/recruitment/screening/vacancy/${vacancyId}/results`),
-
+    request(
+      "GET",
+      `${RECRUITMENT_URL}/recruitment/screening/vacancy/${vacancyId}/results`,
+    ),
 };
 
 // â”€â”€â”€ PUBLIC CAREERS (no login) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -968,9 +1090,15 @@ export const careersApi = {
       body = arg2;
     }
     const c = company || "COMP-001";
-    return request("POST", `${RECRUITMENT_URL}/careers/jobs/${id}/apply?company=${encodeURIComponent(c)}`, body);
+    return request(
+      "POST",
+      `${RECRUITMENT_URL}/careers/jobs/${id}/apply?company=${encodeURIComponent(c)}`,
+      body,
+    );
   },
   trackApplication: (trackingCode, email) =>
-    request("POST", `${RECRUITMENT_URL}/careers/applications/track`, { trackingCode, email }),
+    request("POST", `${RECRUITMENT_URL}/careers/applications/track`, {
+      trackingCode,
+      email,
+    }),
 };
-
