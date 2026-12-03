@@ -149,6 +149,13 @@ const NAV = {
     },
 
     // Interviews & Evaluations
+
+    {
+      name: "Interview Templates",
+      icon: ClipboardCheck,
+      path: "/recruitment/interview-templates",
+      requiresAny: ["INTERVIEW_TEMPLATE_VIEW"],
+    },
     {
       name: "Schedule Interviews",
       icon: CalendarClock,

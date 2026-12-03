@@ -50,6 +50,44 @@ const ROUNDS = [
   "Final Interview",
 ];
 
+// Legacy workflow used when a vacancy has no interview template assigned.
+const DEFAULT_ROUND_CONFIG = ROUNDS.map((roundName, index) => ({
+  roundName,
+  roundOrder: index + 1,
+  durationMinutes: 60,
+}));
+
+const unwrapResponse = (response) =>
+  response?.data?.data ?? response?.data ?? response;
+
+const normalizeTemplateRounds = (response) => {
+  const template = unwrapResponse(response);
+  const source = Array.isArray(template?.rounds)
+    ? template.rounds
+    : Array.isArray(template?.data?.rounds)
+      ? template.data.rounds
+      : [];
+
+  return source
+    .map((round, index) => ({
+      roundName: String(
+        round?.roundName || round?.name || round?.title || "",
+      ).trim(),
+      roundOrder: Number(round?.roundOrder ?? round?.order ?? index + 1),
+      durationMinutes: Number(
+        round?.durationMinutes ?? round?.duration ?? 60,
+      ),
+      criteria: Array.isArray(round?.criteria) ? round.criteria : [],
+    }))
+    .filter(
+      (round) =>
+        round.roundName &&
+        Number.isFinite(round.roundOrder) &&
+        round.roundOrder > 0,
+    )
+    .sort((first, second) => first.roundOrder - second.roundOrder);
+};
+
 const STATUSES = ["Scheduled", "Pending", "Completed", "Cancelled"];
 
 const blankForm = {
@@ -304,6 +342,7 @@ const fromApiInterview = (dto = {}) => {
     vacancyId: toNumericIdOrNull(dto.vacancyId) ?? "",
     round,
     stageOrder: Math.max(ROUNDS.indexOf(round) + 1, 1),
+    templateVersionId: toNumericIdOrNull(dto.templateVersionId) ?? null,
     date: String(dto.interviewDate || dto.date || "").slice(0, 10),
     time: String(dto.interviewTime || dto.time || "").slice(0, 5),
     duration: String(dto.durationMinutes || dto.duration || 60),
@@ -455,6 +494,10 @@ export default function RecruitmentInterviews() {
   const [history, setHistory] = useState([]);
 
   const [form, setForm] = useState(blankForm);
+  const [activeTemplateRounds, setActiveTemplateRounds] = useState([]);
+  const [activeTemplateVersionId, setActiveTemplateVersionId] = useState(null);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateError, setTemplateError] = useState("");
   const [formError, setFormError] = useState("");
   const [conflictError, setConflictError] = useState("");
   const [statusError, setStatusError] = useState("");
@@ -465,6 +508,92 @@ export default function RecruitmentInterviews() {
   const [physicalLocationsError, setPhysicalLocationsError] = useState("");
 
   const today = dateKey();
+
+  // Load the exact template version pinned to a vacancy. Never load the
+  // template by templateId here, because that could return a newer version.
+  const loadVacancyTemplateRounds = useCallback(async (vacancyId) => {
+    const numericVacancyId = toNumericIdOrNull(vacancyId);
+
+    if (
+      !numericVacancyId ||
+      typeof recruitmentApi.getVacancyInterviewTemplate !== "function" ||
+      typeof recruitmentApi.getInterviewTemplateVersion !== "function"
+    ) {
+      setActiveTemplateRounds([]);
+      setActiveTemplateVersionId(null);
+      setTemplateError(
+        numericVacancyId
+          ? "Interview template version API is not configured. The default interview rounds will be used."
+          : "",
+      );
+      return DEFAULT_ROUND_CONFIG;
+    }
+
+    setTemplateLoading(true);
+    setTemplateError("");
+
+    try {
+      const assignmentResponse = await recruitmentApi.getVacancyInterviewTemplate(
+        numericVacancyId,
+      );
+      const assignment = unwrapResponse(assignmentResponse);
+      const versionId = toNumericIdOrNull(
+        assignment?.templateVersionId ??
+          assignment?.data?.templateVersionId ??
+          assignment?.assignment?.templateVersionId,
+      );
+
+      if (!versionId) {
+        setActiveTemplateRounds([]);
+        setActiveTemplateVersionId(null);
+        return DEFAULT_ROUND_CONFIG;
+      }
+
+      const versionResponse = await recruitmentApi.getInterviewTemplateVersion(
+        versionId,
+      );
+      const rounds = normalizeTemplateRounds(versionResponse);
+
+      if (!rounds.length) {
+        setActiveTemplateRounds([]);
+        setActiveTemplateVersionId(null);
+        setTemplateError(
+          "The assigned interview template has no valid rounds. The default interview rounds will be used.",
+        );
+        return DEFAULT_ROUND_CONFIG;
+      }
+
+      setActiveTemplateRounds(rounds);
+      setActiveTemplateVersionId(versionId);
+      return rounds;
+    } catch (error) {
+      console.error("Unable to load the vacancy interview template:", error);
+      setActiveTemplateRounds([]);
+      setActiveTemplateVersionId(null);
+      setTemplateError(
+        error?.message ||
+          "Could not load the assigned interview template. The default interview rounds will be used.",
+      );
+      return DEFAULT_ROUND_CONFIG;
+    } finally {
+      setTemplateLoading(false);
+    }
+  }, []);
+
+  const currentRoundConfig = useMemo(() => {
+    const rounds = activeTemplateRounds.length
+      ? activeTemplateRounds
+      : DEFAULT_ROUND_CONFIG;
+    return rounds;
+  }, [activeTemplateRounds]);
+
+  const roundOptions = useMemo(() => {
+    const names = new Set(currentRoundConfig.map((round) => round.roundName));
+    interviews.forEach((item) => {
+      if (item.round) names.add(item.round);
+    });
+    return [...names];
+  }, [currentRoundConfig, interviews]);
 
   const filteredInterviewers = useMemo(() => {
     const query = interviewerSearch.trim().toLowerCase();
@@ -642,8 +771,8 @@ export default function RecruitmentInterviews() {
   useEffect(() => {
     if (!shouldOpenScheduleForm && !incomingCandidate) return;
 
-    setEditingId(null);
-    setForm({
+    let cancelled = false;
+    const initialCandidateForm = {
       ...blankForm,
       ...(incomingCandidate
         ? {
@@ -660,13 +789,16 @@ export default function RecruitmentInterviews() {
               incomingCandidate.email || incomingCandidate.candidateEmail || "",
             vacancy:
               incomingCandidate.vacancy || incomingCandidate.vacancyTitle || "",
-            round: ROUNDS.includes(incomingCandidate.round)
-              ? incomingCandidate.round
-              : ROUNDS[0],
+            round: incomingCandidate.round || ROUNDS[0],
           }
         : {}),
-    });
+    };
 
+    setEditingId(null);
+    setForm(initialCandidateForm);
+    setActiveTemplateRounds([]);
+    setActiveTemplateVersionId(null);
+    setTemplateError("");
     setFormError("");
     setConflictError("");
     setStatusError("");
@@ -675,10 +807,39 @@ export default function RecruitmentInterviews() {
     setInterviewerPickerOpen(false);
     setModalOpen(true);
 
-    // Clear the router state after handling it so refreshing/back navigation
-    // does not unexpectedly reopen the form.
-    navigate(location.pathname, { replace: true, state: null });
-  }, [shouldOpenScheduleForm, incomingCandidate, location.pathname, navigate]);
+    const initializeTemplate = async () => {
+      const rounds = await loadVacancyTemplateRounds(
+        initialCandidateForm.vacancyId,
+      );
+      if (cancelled) return;
+
+      const preferredRound = initialCandidateForm.round;
+      const selectedRound = rounds.find(
+        (round) => round.roundName === preferredRound,
+      ) || rounds[0];
+
+      setForm((current) => ({
+        ...current,
+        round: selectedRound?.roundName || ROUNDS[0],
+        duration: String(selectedRound?.durationMinutes || 60),
+      }));
+
+      // Clear router state only after the vacancy template has been loaded.
+      navigate(location.pathname, { replace: true, state: null });
+    };
+
+    initializeTemplate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shouldOpenScheduleForm,
+    incomingCandidate,
+    location.pathname,
+    navigate,
+    loadVacancyTemplateRounds,
+  ]);
 
   const addHistory = (item, action, description) => {
     setHistory((old) => [
@@ -1002,6 +1163,9 @@ export default function RecruitmentInterviews() {
 
   const openCreate = (date = "") => {
     setEditingId(null);
+    setActiveTemplateRounds([]);
+    setActiveTemplateVersionId(null);
+    setTemplateError("");
     setForm({ ...blankForm, date });
     setFormError("");
     setConflictError("");
@@ -1072,12 +1236,30 @@ export default function RecruitmentInterviews() {
 
     // Editing always happens in Interview Details, never in the schedule modal.
     setModalOpen(false);
+    setActiveTemplateRounds([]);
+    setActiveTemplateVersionId(null);
+    setTemplateError("");
+
+    loadVacancyTemplateRounds(item.vacancyId).then((rounds) => {
+      const existingRound = rounds.find(
+        (round) => round.roundName === (item.round || ROUNDS[0]),
+      );
+      if (existingRound) {
+        setForm((current) => ({
+          ...current,
+          duration: String(item.duration || existingRound.durationMinutes || 60),
+        }));
+      }
+    });
   };
 
   const closeForm = () => {
     setModalOpen(false);
     setEditingId(null);
     setForm({ ...blankForm });
+    setActiveTemplateRounds([]);
+    setActiveTemplateVersionId(null);
+    setTemplateError("");
     setFormError("");
     setConflictError("");
     setInterviewerSearch("");
@@ -1094,6 +1276,17 @@ export default function RecruitmentInterviews() {
         meetingLink: "",
         location: "",
         physicalLocationId: "",
+      }));
+    } else if (name === "round") {
+      const selectedRound = currentRoundConfig.find(
+        (round) => round.roundName === value,
+      );
+      setForm((old) => ({
+        ...old,
+        round: value,
+        duration: selectedRound?.durationMinutes
+          ? String(selectedRound.durationMinutes)
+          : old.duration,
       }));
     } else {
       setForm((old) => ({ ...old, [name]: value }));
@@ -1154,10 +1347,13 @@ export default function RecruitmentInterviews() {
   };
 
   const validateWorkflow = (item) => {
-    const currentIndex = ROUNDS.indexOf(item.round);
+    const orderedRounds = currentRoundConfig;
+    const currentIndex = orderedRounds.findIndex(
+      (round) => round.roundName === item.round,
+    );
     if (currentIndex <= 0) return "";
 
-    const previousRound = ROUNDS[currentIndex - 1];
+    const previousRound = orderedRounds[currentIndex - 1].roundName;
 
     const previousInterview = interviews.find(
       (other) =>
@@ -1206,6 +1402,10 @@ export default function RecruitmentInterviews() {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (templateLoading) {
+      setFormError("Please wait while the assigned interview template is loading.");
+      return;
+    }
     setFormError("");
     setConflictError("");
     setNotice("");
@@ -1250,8 +1450,8 @@ export default function RecruitmentInterviews() {
       return;
     }
 
-    if (!ROUNDS.includes(form.round)) {
-      setFormError("Choose a valid interview stage.");
+    if (!currentRoundConfig.some((round) => round.roundName === form.round)) {
+      setFormError("Choose a valid interview stage from the assigned vacancy template.");
       return;
     }
 
@@ -1316,7 +1516,10 @@ export default function RecruitmentInterviews() {
       interviewers: [...form.interviewers],
       interviewerIds: [...form.interviewerIds],
       duration: String(form.duration),
-      stageOrder: ROUNDS.indexOf(form.round) + 1,
+      stageOrder:
+        currentRoundConfig.find((round) => round.roundName === form.round)
+          ?.roundOrder || 1,
+      templateVersionId: activeTemplateVersionId,
       meetingLink:
         form.interviewType === "Online" ? form.meetingLink.trim() : "",
       location:
@@ -1519,9 +1722,12 @@ export default function RecruitmentInterviews() {
     }
 
     if (status === "Completed") {
-      const previousIndex = ROUNDS.indexOf(item.round);
+      const orderedRounds = await loadVacancyTemplateRounds(item.vacancyId);
+      const previousIndex = orderedRounds.findIndex(
+        (round) => round.roundName === item.round,
+      );
       if (previousIndex > 0) {
-        const previousRound = ROUNDS[previousIndex - 1];
+        const previousRound = orderedRounds[previousIndex - 1].roundName;
         const previousInterview = interviews.find(
           (other) =>
             String(other.id) !== String(item.id) &&
@@ -1860,7 +2066,7 @@ export default function RecruitmentInterviews() {
                     value: roundFilter,
                     onChange: setRoundFilter,
                     allLabel: "All rounds",
-                    options: ROUNDS,
+                    options: roundOptions,
                   },
                 ]}
                 extras={
@@ -2287,9 +2493,20 @@ export default function RecruitmentInterviews() {
                               });
                               setEditingId(null);
                               setPickerOpen(false);
+                              setActiveTemplateRounds([]);
+                              setActiveTemplateVersionId(null);
+                              setTemplateError("");
                               setInterviewerSearch("");
                               setInterviewerPickerOpen(false);
                               setModalOpen(true);
+                              loadVacancyTemplateRounds(candidate.vacancyId).then((rounds) => {
+                                const firstRound = rounds[0];
+                                setForm((current) => ({
+                                  ...current,
+                                  round: firstRound?.roundName || ROUNDS[0],
+                                  duration: String(firstRound?.durationMinutes || 60),
+                                }));
+                              });
                             }}
                             className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-semibold text-white"
                           >
@@ -2326,7 +2543,7 @@ export default function RecruitmentInterviews() {
                   variant="primary"
                   type="submit"
                   form="interview-form"
-                  disabled={saving}
+                  disabled={saving || templateLoading}
                 >
                   <CalendarCheck size={17} />
                   {saving
@@ -2340,6 +2557,15 @@ export default function RecruitmentInterviews() {
           >
             <form id="interview-form" onSubmit={submit}>
               <div className="grid max-h-[68vh] grid-cols-1 gap-5 overflow-y-auto p-5 sm:grid-cols-2 sm:p-6">
+                {(templateLoading || templateError || activeTemplateRounds.length > 0) && (
+                  <div className="sm:col-span-2 rounded-xl border border-primary-100 bg-primary-50 px-3 py-2 text-xs text-primary-800">
+                    {templateLoading
+                      ? "Loading the interview rounds assigned to this vacancy..."
+                      : activeTemplateRounds.length > 0
+                        ? `Assigned interview template loaded (version ${activeTemplateVersionId}). Round durations are taken from this template.`
+                        : templateError || "The default interview rounds are being used."}
+                  </div>
+                )}
                 <label className="text-sm font-medium text-slate-700">
                   Candidate name *
                   <input
@@ -2379,8 +2605,10 @@ export default function RecruitmentInterviews() {
                     onChange={changeForm}
                     className="mt-2 w-full rounded-xl border bg-white px-3 py-2.5 font-normal"
                   >
-                    {ROUNDS.map((round) => (
-                      <option key={round}>{round}</option>
+                    {currentRoundConfig.map((round) => (
+                      <option key={round.roundName} value={round.roundName}>
+                        {round.roundName}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -2413,8 +2641,12 @@ export default function RecruitmentInterviews() {
                     name="duration"
                     value={form.duration}
                     onChange={changeForm}
+                    disabled={activeTemplateRounds.length > 0}
                     className="mt-2 w-full rounded-xl border bg-white px-3 py-2.5 font-normal"
                   >
+                    {! ["30", "45", "60", "90", "120"].includes(String(form.duration)) && (
+                      <option value={String(form.duration)}>{form.duration} minutes</option>
+                    )}
                     {["30", "45", "60", "90", "120"].map((value) => (
                       <option key={value} value={value}>
                         {value} minutes
@@ -2835,7 +3067,7 @@ export default function RecruitmentInterviews() {
                     variant="primary"
                     type="submit"
                     form="interview-details-form"
-                    disabled={saving}
+                    disabled={saving || templateLoading}
                   >
                     <Save size={15} />
                     {saving ? "Saving..." : "Save Changes"}
@@ -2868,6 +3100,15 @@ export default function RecruitmentInterviews() {
                     Edit the interview details below. Changes will be saved
                     without opening a separate scheduling form.
                   </p>
+                  {templateLoading || templateError || activeTemplateRounds.length > 0 ? (
+                    <div className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2 text-xs text-primary-800">
+                      {templateLoading
+                        ? "Loading the interview rounds assigned to this vacancy..."
+                        : activeTemplateRounds.length > 0
+                          ? `Assigned interview template loaded (version ${activeTemplateVersionId}). Round durations are taken from this template.`
+                          : templateError || "The default interview rounds are being used."}
+                    </div>
+                  ) : null}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label className="text-sm font-medium text-slate-700">
                       Candidate name *
@@ -2909,9 +3150,9 @@ export default function RecruitmentInterviews() {
                         required
                         className="mt-1.5 w-full rounded-xl border bg-white px-3 py-2.5 font-normal"
                       >
-                        {ROUNDS.map((round) => (
-                          <option key={round} value={round}>
-                            {round}
+                        {currentRoundConfig.map((round) => (
+                          <option key={round.roundName} value={round.roundName}>
+                            {round.roundName}
                           </option>
                         ))}
                       </select>
@@ -2945,8 +3186,12 @@ export default function RecruitmentInterviews() {
                         value={form.duration}
                         onChange={changeForm}
                         required
+                        disabled={activeTemplateRounds.length > 0}
                         className="mt-1.5 w-full rounded-xl border bg-white px-3 py-2.5 font-normal"
                       >
+                        {! ["30", "45", "60", "90", "120"].includes(String(form.duration)) && (
+                          <option value={String(form.duration)}>{form.duration} minutes</option>
+                        )}
                         {["30", "45", "60", "90", "120"].map((value) => (
                           <option key={value} value={value}>
                             {value} minutes

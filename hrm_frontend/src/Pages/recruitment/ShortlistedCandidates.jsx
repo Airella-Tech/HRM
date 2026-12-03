@@ -36,6 +36,12 @@ const ROUNDS = [
   "Final Interview",
 ];
 
+const DEFAULT_ROUND_CONFIG = ROUNDS.map((roundName, index) => ({
+  roundName,
+  roundOrder: index + 1,
+  durationMinutes: 60,
+}));
+
 const REFRESH_INTERVAL_MS = 15000;
 
 // --------------------------------------------------
@@ -86,13 +92,6 @@ const isTruthyFlag = (value) =>
 // HTTP ERROR HELPERS
 // --------------------------------------------------
 
-/*
- * The request() helper in api.js may return a normal Error
- * containing "404: ..." without setting response.status.
- *
- * This helper checks all common places where the HTTP status
- * might be stored, including the error message.
- */
 const getHttpStatus = (error) => {
   const directStatus =
     error?.status ??
@@ -271,6 +270,31 @@ const normalizeRound = (round) => {
   }
 
   return String(round ?? "").trim();
+};
+
+const normalizeTemplateRounds = (response) => {
+  const data = unwrapResponse(response);
+
+  const rounds = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.rounds)
+      ? data.rounds
+      : [];
+
+  return rounds
+    .map((round, index) => ({
+      roundName: normalizeRound(
+        first(round.roundName, round.round_name, round.name, ""),
+      ),
+      roundOrder: Number(
+        first(round.roundOrder, round.round_order, round.order, index + 1),
+      ),
+      durationMinutes: Number(
+        first(round.durationMinutes, round.duration_minutes, 60),
+      ),
+    }))
+    .filter((round) => round.roundName)
+    .sort((a, b) => a.roundOrder - b.roundOrder);
 };
 
 // --------------------------------------------------
@@ -679,11 +703,6 @@ const isRejectedInterview = (interview) =>
   !isCancelledInterview(interview) &&
   getManagerDecision(interview) === "REJECTED";
 
-// A round passes only when the interview is completed
-// and the Recruitment Manager has approved it.
-//
-// The backend must validate all assigned interviewer evaluations
-// before saving APPROVED. The saved approval is authoritative.
 const isApprovedRound = (interview) =>
   !isCancelledInterview(interview) &&
   isInterviewStatusCompleted(interview) &&
@@ -852,7 +871,6 @@ const isSameCandidate = (candidate, interview) => {
   }
 
   const candidateEmail = first(candidate.email, candidate.candidateEmail, "");
-
   const interviewEmail = first(interview.email, interview.candidateEmail, "");
 
   return (
@@ -954,9 +972,15 @@ export default function ShortlistedCandidates() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [roundsByVacancy, setRoundsByVacancy] = useState({});
 
   const requestInFlight = useRef(false);
   const mountedRef = useRef(false);
+  const templateRoundsCache = useRef({});
+
+  // --------------------------------------------------
+  // FETCH SHORTLISTED APPLICATIONS
+  // --------------------------------------------------
 
   const fetchShortlistedApplications = useCallback(() => {
     if (typeof recruitmentApi?.getApplications !== "function") {
@@ -969,6 +993,109 @@ export default function ShortlistedCandidates() {
       status: "SHORTLISTED",
     });
   }, []);
+
+  // --------------------------------------------------
+  // LOAD CONFIGURED ROUNDS FOR VACANCIES
+  // --------------------------------------------------
+
+  /*
+   * forceRefresh:
+   * - false: use cached template rounds when available.
+   * - true: request the latest vacancy assignment and template version.
+   *
+   * Manual refresh and automatic refresh use forceRefresh=true.
+   * This prevents an old template assignment from remaining in the cache.
+   */
+  const loadVacancyTemplateRounds = useCallback(
+    async (candidateList, forceRefresh = false) => {
+      const vacancyIds = [
+        ...new Set(
+          candidateList
+            .map((candidate) => normalizeId(candidate.vacancyId))
+            .filter(Boolean),
+        ),
+      ];
+
+      const vacancyIdsToLoad = vacancyIds.filter(
+        (vacancyId) =>
+          forceRefresh || !templateRoundsCache.current[vacancyId],
+      );
+
+      if (vacancyIdsToLoad.length === 0) {
+        if (mountedRef.current) {
+          setRoundsByVacancy({ ...templateRoundsCache.current });
+        }
+
+        return;
+      }
+
+      await Promise.all(
+        vacancyIdsToLoad.map(async (vacancyId) => {
+          try {
+            if (
+              typeof recruitmentApi?.getVacancyInterviewTemplate !== "function" ||
+              typeof recruitmentApi?.getInterviewTemplateVersion !== "function"
+            ) {
+              throw new Error(
+                "Interview template API methods are missing from services/api.js.",
+              );
+            }
+
+            // Get the latest template assignment for this vacancy.
+            const assignmentResponse =
+              await recruitmentApi.getVacancyInterviewTemplate(vacancyId);
+
+            const assignment = unwrapResponse(assignmentResponse);
+
+            const versionId = first(
+              assignment?.templateVersionId,
+              assignment?.template_version_id,
+              assignment?.versionId,
+              assignment?.version_id,
+            );
+
+            // No assigned template means use the default round configuration.
+            if (!versionId) {
+              templateRoundsCache.current[vacancyId] =
+                DEFAULT_ROUND_CONFIG;
+
+              return;
+            }
+
+            // Get the configured rounds from the assigned template version.
+            const versionResponse =
+              await recruitmentApi.getInterviewTemplateVersion(versionId);
+
+            const configuredRounds = normalizeTemplateRounds(versionResponse);
+
+            templateRoundsCache.current[vacancyId] =
+              configuredRounds.length > 0
+                ? configuredRounds
+                : DEFAULT_ROUND_CONFIG;
+          } catch (templateError) {
+            const status = getHttpStatus(templateError);
+
+            if (status !== 404) {
+              console.warn(
+                `Could not load the interview template for vacancy ${vacancyId}:`,
+                templateError,
+              );
+            }
+
+            // Use the default configuration if no assignment is available.
+            // A later refresh will try loading the assignment again.
+            templateRoundsCache.current[vacancyId] =
+              DEFAULT_ROUND_CONFIG;
+          }
+        }),
+      );
+
+      if (mountedRef.current) {
+        setRoundsByVacancy({ ...templateRoundsCache.current });
+      }
+    },
+    [],
+  );
 
   // --------------------------------------------------
   // LOAD APPLICATIONS, INTERVIEWS, EVALUATIONS AND DECISIONS
@@ -1000,7 +1127,6 @@ export default function ShortlistedCandidates() {
         );
 
         const applicationsFailed = applicationsResult.status === "rejected";
-
         const interviewsFailed = interviewsResult.status === "rejected";
 
         const applicationItems = applicationsFailed
@@ -1029,7 +1155,6 @@ export default function ShortlistedCandidates() {
         const normalizedApplications = applicationItems.map(normalizeCandidate);
 
         // Load evaluations and manager decisions separately.
-        // A missing manager decision (404) is normal.
         const interviewsWithDetails = await Promise.all(
           interviewItems.map(async (item) => {
             const interviewId = getInterviewId(item);
@@ -1094,11 +1219,7 @@ export default function ShortlistedCandidates() {
                 if (request.type === "decision") {
                   const status = getHttpStatus(result.reason);
 
-                  // 404 means that the manager has not decided yet.
-                  // Keep managerDecision as null and do not flag an error.
                   if (status === 404) {
-                    // No manager decision has been saved yet.
-                    // Preserve any decision already included in the interview response.
                     return;
                   }
 
@@ -1137,8 +1258,6 @@ export default function ShortlistedCandidates() {
                     decisionData.manager_decision ??
                     null;
 
-                  // Keep the complete decision object so comments
-                  // and decision date can also be displayed.
                   managerDecision = {
                     ...decisionData,
                     decision: decisionValue,
@@ -1195,6 +1314,15 @@ export default function ShortlistedCandidates() {
             visibleCandidates.push(fallbackCandidate);
           }
         });
+
+        /*
+         * Important change:
+         * Pass isRefresh to force the latest template assignment to be loaded
+         * during manual and automatic refreshes.
+         */
+        await loadVacancyTemplateRounds(visibleCandidates, isRefresh);
+
+        if (!mountedRef.current) return;
 
         setCandidates(visibleCandidates);
 
@@ -1257,8 +1385,12 @@ export default function ShortlistedCandidates() {
         }
       }
     },
-    [fetchShortlistedApplications],
+    [fetchShortlistedApplications, loadVacancyTemplateRounds],
   );
+
+  // --------------------------------------------------
+  // INITIAL LOAD
+  // --------------------------------------------------
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1268,6 +1400,10 @@ export default function ShortlistedCandidates() {
       mountedRef.current = false;
     };
   }, [loadData, location.key]);
+
+  // --------------------------------------------------
+  // AUTOMATIC REFRESH
+  // --------------------------------------------------
 
   useEffect(() => {
     const refreshProgress = () => {
@@ -1291,6 +1427,23 @@ export default function ShortlistedCandidates() {
       document.removeEventListener("visibilitychange", refreshProgress);
     };
   }, [loadData]);
+
+  // --------------------------------------------------
+  // GET CONFIGURED ROUNDS FOR A CANDIDATE
+  // --------------------------------------------------
+
+  const getRoundsForCandidate = useCallback(
+    (candidate) => {
+      const vacancyId = normalizeId(candidate?.vacancyId);
+
+      if (vacancyId && roundsByVacancy[vacancyId]?.length) {
+        return roundsByVacancy[vacancyId];
+      }
+
+      return DEFAULT_ROUND_CONFIG;
+    },
+    [roundsByVacancy],
+  );
 
   // --------------------------------------------------
   // SEQUENTIAL INTERVIEW PROGRESS
@@ -1380,19 +1533,20 @@ export default function ShortlistedCandidates() {
   const getCompletedRounds = useCallback(
     (candidate) => {
       const completedRounds = [];
+      const configuredRounds = getRoundsForCandidate(candidate);
 
-      for (const round of ROUNDS) {
-        const state = getRoundState(candidate, round);
+      for (const round of configuredRounds) {
+        const state = getRoundState(candidate, round.roundName);
 
         if (state === "rejected") break;
         if (state !== "passed") break;
 
-        completedRounds.push(round);
+        completedRounds.push(round.roundName);
       }
 
       return completedRounds;
     },
-    [getRoundState],
+    [getRoundState, getRoundsForCandidate],
   );
 
   const getNextRound = useCallback(
@@ -1403,11 +1557,12 @@ export default function ShortlistedCandidates() {
         return null;
       }
 
+      const configuredRounds = getRoundsForCandidate(candidate);
       const completedRounds = getCompletedRounds(candidate);
 
-      return ROUNDS[completedRounds.length] ?? null;
+      return configuredRounds[completedRounds.length]?.roundName ?? null;
     },
-    [getCandidateInterviews, getCompletedRounds],
+    [getCandidateInterviews, getCompletedRounds, getRoundsForCandidate],
   );
 
   const getRoundMessage = useCallback(
@@ -1458,6 +1613,30 @@ export default function ShortlistedCandidates() {
   );
 
   // --------------------------------------------------
+  // AVAILABLE ROUND FILTER OPTIONS
+  // --------------------------------------------------
+
+  const availableRounds = useMemo(() => {
+    const roundNames = new Set();
+
+    candidates.forEach((candidate) => {
+      getRoundsForCandidate(candidate).forEach((round) => {
+        if (round.roundName) {
+          roundNames.add(round.roundName);
+        }
+      });
+    });
+
+    interviews.forEach((interview) => {
+      if (interview.round) {
+        roundNames.add(normalizeRound(interview.round));
+      }
+    });
+
+    return [...roundNames];
+  }, [candidates, interviews, getRoundsForCandidate]);
+
+  // --------------------------------------------------
   // SEARCH AND FILTER
   // --------------------------------------------------
 
@@ -1505,7 +1684,6 @@ export default function ShortlistedCandidates() {
 
     if (hasExistingRoundSchedule(candidate, nextRound)) {
       const evaluationPending = getPendingEvaluation(candidate, nextRound);
-
       const managerPending = getPendingManagerDecision(candidate, nextRound);
 
       setNotice(
@@ -1559,7 +1737,9 @@ export default function ShortlistedCandidates() {
   // --------------------------------------------------
 
   const completedAllStages = candidates.filter(
-    (candidate) => getCompletedRounds(candidate).length === ROUNDS.length,
+    (candidate) =>
+      getCompletedRounds(candidate).length ===
+      getRoundsForCandidate(candidate).length,
   ).length;
 
   const managerPendingCount = candidates.filter((candidate) => {
@@ -1567,6 +1747,10 @@ export default function ShortlistedCandidates() {
 
     return nextRound && getPendingManagerDecision(candidate, nextRound);
   }).length;
+
+  const selectedCandidateRounds = selectedCandidate
+    ? getRoundsForCandidate(selectedCandidate)
+    : [];
 
   // --------------------------------------------------
   // RENDER
@@ -1591,6 +1775,7 @@ export default function ShortlistedCandidates() {
             <Plus size={16} />
             Add Physical Location
           </button>
+
           <button
             type="button"
             onClick={() => loadData(true)}
@@ -1666,6 +1851,7 @@ export default function ShortlistedCandidates() {
             icon={Users}
             tone="primary"
           />
+
           <StatCard
             label="Manager Decisions Pending"
             value={loading ? "—" : managerPendingCount}
@@ -1673,10 +1859,11 @@ export default function ShortlistedCandidates() {
             icon={Hourglass}
             tone="amber"
           />
+
           <StatCard
             label="All Stages Approved"
             value={loading ? "—" : completedAllStages}
-            caption="Four rounds approved by Recruitment Manager"
+            caption="All configured rounds approved by Recruitment Manager"
             icon={CheckCircle2}
             tone="green"
           />
@@ -1728,7 +1915,7 @@ export default function ShortlistedCandidates() {
                   >
                     <option value="All">All next rounds</option>
 
-                    {ROUNDS.map((round) => (
+                    {availableRounds.map((round) => (
                       <option key={round} value={round}>
                         {round}
                       </option>
@@ -1780,15 +1967,15 @@ export default function ShortlistedCandidates() {
 
                   <tbody className="divide-y divide-slate-100">
                     {filteredCandidates.map((candidate) => {
+                      const configuredRounds = getRoundsForCandidate(candidate);
                       const completedRounds = getCompletedRounds(candidate);
 
                       const completed = completedRounds.length;
                       const nextRound = getNextRound(candidate);
 
-                      const rejected =
-                        getCandidateInterviews(candidate).some(
-                          isRejectedInterview,
-                        );
+                      const rejected = getCandidateInterviews(candidate).some(
+                        isRejectedInterview,
+                      );
 
                       const alreadyScheduled =
                         Boolean(nextRound) &&
@@ -1836,7 +2023,7 @@ export default function ShortlistedCandidates() {
                           {/* INTERVIEW PROGRESS */}
                           <td className="px-5 py-4">
                             <div className="flex items-center gap-1.5">
-                              {ROUNDS.map((round) => {
+                              {configuredRounds.map(({ roundName: round }) => {
                                 const state = getRoundState(candidate, round);
 
                                 const progressColor =
@@ -1865,7 +2052,7 @@ export default function ShortlistedCandidates() {
                               })}
 
                               <span className="ml-1 text-xs text-slate-500">
-                                {completed}/{ROUNDS.length}
+                                {completed}/{configuredRounds.length}
                               </span>
                             </div>
 
@@ -2099,14 +2286,14 @@ export default function ShortlistedCandidates() {
               </p>
 
               <p className="mt-1 text-sm leading-6 text-primary-700">
-                Candidates progress through Technical Interview, HR Interview,
-                Hiring Manager Interview, and Final Interview in that order.
-                Every assigned interviewer must submit an evaluation before the
-                Recruitment Manager can decide. The next stage can only be
-                scheduled after the manager approves the completed round. An
-                evaluator recommendation alone does not reject a candidate. A
-                manager rejection stops further progression. Cancelled
-                interviews can be scheduled again.
+                Candidates progress through the interview rounds configured for
+                their vacancy, in the configured order. Every assigned
+                interviewer must submit an evaluation before the Recruitment
+                Manager can decide. The next stage can only be scheduled after
+                the manager approves the completed round. An evaluator
+                recommendation alone does not reject a candidate. A manager
+                rejection stops further progression. Cancelled interviews can be
+                scheduled again.
               </p>
             </div>
           </div>
@@ -2156,6 +2343,7 @@ export default function ShortlistedCandidates() {
                         ? "Already scheduled"
                         : "Schedule next stage"}
                 </ModalButton>
+
                 <ModalButton
                   type="button"
                   onClick={() => setSelectedCandidate(null)}
@@ -2166,7 +2354,7 @@ export default function ShortlistedCandidates() {
             }
           >
             <div className="space-y-3">
-              {ROUNDS.map((round, index) => {
+              {selectedCandidateRounds.map(({ roundName: round }, index) => {
                 const state = getRoundState(selectedCandidate, round);
 
                 const completed = state === "passed";

@@ -64,6 +64,7 @@ import AssignInterviewers from "./Pages/recruitment/AssignInterviewers";
 import InterviewEvaluationReview from "./Pages/recruitment/InterviewEvaluationReview";
 import RecruitmentProfile from "./Pages/recruitment/Profile.jsx";
 import PhysicalLocations from "./Pages/recruitment/PhysicalLocations.jsx";
+import RecruitmentInterviewTemplates from "./Pages/recruitment/InterviewTemplates.jsx";
 
 function App() {
   return (
@@ -157,6 +158,16 @@ function App() {
           </RecruitmentRouteGuard>
         }
       />
+      <Route
+        path="/recruitment/interview-templates"
+        element={
+         <RecruitmentRouteGuard
+         requiredAny={["INTERVIEW_TEMPLATE_VIEW"]}
+         >
+         <RecruitmentInterviewTemplates />
+      </RecruitmentRouteGuard>
+  }
+/>
       <Route path="/hr/roles-permissions" element={<RecruitmentRolesPermissions />}/>
       <Route path="/recruitment/evaluation-review" element={<RecruitmentRouteGuard requiredAny={["INTERVIEW_DECIDE", "INTERVIEW_SCHEDULE"]}><InterviewEvaluationReview /></RecruitmentRouteGuard>}/>
       <Route path="/recruitment/profile" element={<RecruitmentRouteGuard><RecruitmentProfile /></RecruitmentRouteGuard>}/>
