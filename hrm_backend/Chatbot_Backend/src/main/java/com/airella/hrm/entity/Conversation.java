@@ -37,6 +37,10 @@ public class Conversation {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    @Column(name = "user_role", nullable = false, length = 50)
+    private String userRole;
+
+
     @Column(name = "title", nullable = false, length = 200)
     private String title;
 
@@ -50,8 +54,9 @@ public class Conversation {
     @OrderBy("createdAt ASC")
     private List<ChatMessage> messages = new ArrayList<>();
 
-    public Conversation(Long userId, String title) {
+    public Conversation(Long userId, String userRole, String title) {
         this.userId = userId;
+        this.userRole = userRole;
         this.title = title;
     }
 

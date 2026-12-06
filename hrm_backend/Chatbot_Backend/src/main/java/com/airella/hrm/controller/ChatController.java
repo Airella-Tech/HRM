@@ -6,6 +6,7 @@ import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.dto.ConversationSummaryResponse;
 import com.airella.hrm.dto.SuggestionResponse;
 import com.airella.hrm.security.UserContext;
+import com.airella.hrm.service.ActiveAreaAuthorizationService;
 import com.airella.hrm.service.ChatService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -24,47 +25,77 @@ import java.util.UUID;
 public class ChatController {
 
     private final ChatService chatService;
+    private final ActiveAreaAuthorizationService activeAreaAuthorizationService;
 
-    public ChatController(ChatService chatService) {
+    public ChatController(ChatService chatService,ActiveAreaAuthorizationService activeAreaAuthorizationService) {
         this.chatService = chatService;
+        this.activeAreaAuthorizationService = activeAreaAuthorizationService;
     }
 
     @PostMapping("/message")
     public ResponseEntity<ChatMessageResponse> sendMessage(
             @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
             @Valid @RequestBody ChatMessageRequest request
     ) {
-        return ResponseEntity.ok(chatService.sendMessage(user, request));
+
+        String verifiedArea =
+                activeAreaAuthorizationService.authorize(activeArea, user);
+
+        return ResponseEntity.ok(
+                chatService.sendMessage(user, verifiedArea, request)
+        );
     }
 
     @GetMapping("/history")
     public ResponseEntity<List<ConversationSummaryResponse>> listConversations(
-            @AuthenticationPrincipal UserContext user
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea
     ) {
-        return ResponseEntity.ok(chatService.getConversations(user));
+
+            String verifiedArea =
+                    activeAreaAuthorizationService.authorize(activeArea, user);
+
+            return ResponseEntity.ok(
+                    chatService.getConversations(user, verifiedArea)
+            );
     }
 
     @GetMapping("/history/{id}")
     public ResponseEntity<ConversationHistoryResponse> getConversationHistory(
             @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
             @PathVariable UUID id
     ) {
-        return ResponseEntity.ok(chatService.getConversationHistory(user, id));
+            String verifiedArea =
+                    activeAreaAuthorizationService.authorize(activeArea, user);
+
+            return ResponseEntity.ok(
+                    chatService.getConversationHistory(user, verifiedArea, id)
+            );
     }
 
     @DeleteMapping("/history/{id}")
     public ResponseEntity<Void> deleteConversation(
             @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
             @PathVariable UUID id
     ) {
-        chatService.deleteConversation(user, id);
-        return ResponseEntity.noContent().build();
+            String verifiedArea =
+                    activeAreaAuthorizationService.authorize(activeArea, user);
+
+            chatService.deleteConversation(user, verifiedArea, id);
+
+            return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/suggestions")
     public ResponseEntity<SuggestionResponse> getSuggestions(
-            @AuthenticationPrincipal UserContext user
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea
     ) {
-        return ResponseEntity.ok(chatService.getSuggestions(user));
+            activeAreaAuthorizationService.authorize(activeArea, user);
+
+            return ResponseEntity.ok(chatService.getSuggestions(user));
     }
 }

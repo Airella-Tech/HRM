@@ -67,15 +67,19 @@ public class ChatService {
     }
 
     @Transactional
-    public ChatMessageResponse sendMessage(UserContext user, ChatMessageRequest request) {
+    public ChatMessageResponse sendMessage(
+            UserContext user,
+            String activeArea,
+            ChatMessageRequest request
+    ) {
         Long userId = requireUserId(user);
+        String userRole = requireActiveArea(activeArea);
         String promptText = request.message().trim();
 
         boolean isNewConversation = request.conversationId() == null;
         Conversation conversation = isNewConversation
-                ? new Conversation(userId, deriveTitle(promptText))
-                : getOwnedConversation(request.conversationId(), userId);
-
+                ? new Conversation(userId, userRole, deriveTitle(promptText))
+                : getOwnedConversation(request.conversationId(), userId, userRole);
         List<Message> contextMessages = isNewConversation
                 ? List.of()
                 : loadContextMessages(conversation.getId(), userId);
@@ -113,17 +117,34 @@ public class ChatService {
     }
 
     @Transactional(readOnly = true)
-    public List<ConversationSummaryResponse> getConversations(UserContext user) {
+    public List<ConversationSummaryResponse> getConversations(
+            UserContext user,
+            String activeArea
+    ) {
         Long userId = requireUserId(user);
-        return conversationRepository.findAllByUserIdOrderByUpdatedAtDesc(userId).stream()
-                .map(c -> new ConversationSummaryResponse(c.getId(), c.getTitle(), c.getCreatedAt(), c.getUpdatedAt()))
+        String userRole = requireActiveArea(activeArea);
+
+        return conversationRepository
+                .findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(userId, userRole)
+                .stream()
+                .map(c -> new ConversationSummaryResponse(
+                        c.getId(),
+                        c.getTitle(),
+                        c.getCreatedAt(),
+                        c.getUpdatedAt()
+                ))
                 .toList();
     }
 
     @Transactional(readOnly = true)
-    public ConversationHistoryResponse getConversationHistory(UserContext user, UUID conversationId) {
+    public ConversationHistoryResponse getConversationHistory(
+            UserContext user,
+            String activeArea,
+            UUID conversationId
+    ) {
         Long userId = requireUserId(user);
-        Conversation conversation = getOwnedConversation(conversationId, userId);
+        String userRole = requireActiveArea(activeArea);
+        Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
 
         List<ConversationHistoryResponse.MessageItem> items = chatMessageRepository
                 .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conversation.getId(), userId)
@@ -141,9 +162,10 @@ public class ChatService {
     }
 
     @Transactional
-    public void deleteConversation(UserContext user, UUID conversationId) {
+    public void deleteConversation(UserContext user,  String activeArea,UUID conversationId) {
         Long userId = requireUserId(user);
-        Conversation conversation = getOwnedConversation(conversationId, userId);
+        String userRole = requireActiveArea(activeArea);
+        Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
         conversationRepository.delete(conversation);
     }
 
@@ -181,8 +203,32 @@ public class ChatService {
         return user.userId();
     }
 
-    private Conversation getOwnedConversation(UUID conversationId, Long userId) {
-        return conversationRepository.findByIdAndUserId(conversationId, userId)
+    private String requireActiveArea(String activeArea) {
+
+        if (activeArea == null || activeArea.isBlank()) {
+            throw new ConversationAccessDeniedException(
+                    "Active chatbot area is missing."
+            );
+        }
+
+        String area = activeArea.trim().toUpperCase();
+
+        if (!List.of("EMPLOYEE", "HR", "RECRUITER", "ADMIN").contains(area)) {
+            throw new ConversationAccessDeniedException(
+                    "Invalid chatbot area."
+            );
+        }
+
+        return area;
+    }
+
+    private Conversation getOwnedConversation(
+            UUID conversationId,
+            Long userId,
+            String userRole
+    ) {
+        return conversationRepository
+                .findByIdAndUserIdAndUserRole(conversationId, userId, userRole)
                 .orElseThrow(() -> new ConversationNotFoundException(conversationId));
     }
 

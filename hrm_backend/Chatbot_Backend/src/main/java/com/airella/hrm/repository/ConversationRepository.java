@@ -7,13 +7,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface ConversationRepository extends JpaRepository<Conversation, UUID> {
+public interface ConversationRepository
+        extends JpaRepository<Conversation, UUID> {
 
-    Optional<Conversation> findByIdAndUserId(UUID id, Long userId);
+    Optional<Conversation> findByIdAndUserIdAndUserRole(
+            UUID id,
+            Long userId,
+            String userRole
+    );
 
-    List<Conversation> findAllByUserIdOrderByUpdatedAtDesc(Long userId);
-
-    boolean existsByIdAndUserId(UUID id, Long userId);
-
-    long deleteByIdAndUserId(UUID id, Long userId);
+    List<Conversation> findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(
+            Long userId,
+            String userRole
+    );
 }

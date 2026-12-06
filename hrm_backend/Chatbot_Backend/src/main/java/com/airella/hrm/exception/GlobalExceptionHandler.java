@@ -80,6 +80,19 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, "Requested endpoint was not found.", null);
     }
 
+    @ExceptionHandler(ActiveAreaVerificationException.class)
+    public ResponseEntity<ErrorResponse> handleAreaVerification(
+            ActiveAreaVerificationException ex
+    ) {
+        log.error("Active area verification failed: {}", ex.getMessage());
+
+        return build(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Unable to verify Recruitment access. Please try again.",
+                null
+        );
+    }
+
     @ExceptionHandler(GeminiConfigurationException.class)
     public ResponseEntity<ErrorResponse> handleGeminiConfig(GeminiConfigurationException ex) {
         log.error("Gemini configuration unavailable: {}", ex.getMessage());
