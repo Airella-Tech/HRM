@@ -16,7 +16,12 @@ import com.airella.hrm.exception.GeminiServiceException;
 import com.airella.hrm.repository.ChatMessageRepository;
 import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.security.UserContext;
+import com.airella.hrm.tools.HrmTool;
+import com.airella.hrm.tools.HrmToolCallback;
+import com.airella.hrm.tools.ToolExecutor;
+import com.airella.hrm.tools.ToolRegistry;
 import com.airella.hrm.tools.ToolResult;
+import com.airella.hrm.tools.ToolRunLog;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -25,6 +30,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -51,19 +57,25 @@ public class ChatService {
     private final ChatClientConfig chatClientConfig;
     private final ObjectProvider<ChatClient> chatClientProvider;
     private final ObjectMapper objectMapper;
+    private final ToolRegistry toolRegistry;
+    private final ToolExecutor toolExecutor;
 
     public ChatService(
             ConversationRepository conversationRepository,
             ChatMessageRepository chatMessageRepository,
             ChatClientConfig chatClientConfig,
             ObjectProvider<ChatClient> chatClientProvider,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ToolRegistry toolRegistry,
+            ToolExecutor toolExecutor
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.chatClientConfig = chatClientConfig;
         this.chatClientProvider = chatClientProvider;
         this.objectMapper = objectMapper;
+        this.toolRegistry = toolRegistry;
+        this.toolExecutor = toolExecutor;
     }
 
     @Transactional
@@ -84,7 +96,15 @@ public class ChatService {
                 ? List.of()
                 : loadContextMessages(conversation.getId(), userId);
 
-        String aiReply = callGemini(contextMessages, promptText);
+        ToolRunLog runLog = new ToolRunLog();
+        String aiReply = callGemini(user, contextMessages, promptText, runLog);
+
+        // If a tool produced a table, show that real table instead of the AI's retyped version.
+        ToolResult tableResult = runLog.lastTable();
+        ChatResponseType responseType = tableResult != null
+                ? ChatResponseType.TABLE
+                : ChatResponseType.INFORMATION;
+        String replyText = tableResult != null ? tableResult.text() : aiReply;
 
         if (isNewConversation) {
             conversation = conversationRepository.save(conversation);
@@ -102,17 +122,24 @@ public class ChatService {
         ChatMessage assistantMessage = new ChatMessage(
                 conversation,
                 ConversationHistoryResponse.MessageSender.ASSISTANT,
-                ChatResponseType.INFORMATION,
-                aiReply
+                responseType,
+                replyText
         );
+        if (tableResult != null) {
+            assistantMessage.setTableJson(serializeTable(tableResult.table()));
+            if (tableResult.link() != null) {
+                assistantMessage.setLinkLabel(tableResult.link().label());
+                assistantMessage.setLinkPath(tableResult.link().path());
+            }
+        }
         chatMessageRepository.saveAll(List.of(userMessage, assistantMessage));
 
         return new ChatMessageResponse(
                 conversation.getId(),
-                ChatResponseType.INFORMATION,
-                aiReply,
-                null,
-                null
+                responseType,
+                replyText,
+                tableResult != null ? tableResult.table() : null,
+                tableResult != null ? tableResult.link() : null
         );
     }
 
@@ -162,7 +189,7 @@ public class ChatService {
     }
 
     @Transactional
-    public void deleteConversation(UserContext user,  String activeArea,UUID conversationId) {
+    public void deleteConversation(UserContext user, String activeArea, UUID conversationId) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
         Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
@@ -256,7 +283,10 @@ public class ChatService {
         return context;
     }
 
-    private String callGemini(List<Message> contextMessages, String promptText) {
+    private String callGemini(UserContext user,
+                              List<Message> contextMessages,
+                              String promptText,
+                              ToolRunLog runLog) {
         ChatClient chatClient = chatClientProvider.getIfAvailable();
         if (!chatClientConfig.isGeminiConfigured() || chatClient == null) {
             throw new GeminiConfigurationException(
@@ -265,11 +295,17 @@ public class ChatService {
         }
 
         try {
-            String reply = chatClient.prompt()
+            ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
                     .messages(contextMessages)
-                    .user(promptText)
-                    .call()
-                    .content();
+                    .user(promptText);
+
+            // The AI only ever sees the tools this user's role may use.
+            List<ToolCallback> callbacks = buildToolCallbacks(user, runLog);
+            if (!callbacks.isEmpty()) {
+                spec = spec.toolCallbacks(callbacks);
+            }
+
+            String reply = spec.call().content();
 
             if (reply == null || reply.isBlank()) {
                 throw new GeminiServiceException("Gemini returned an empty response.", null);
@@ -280,6 +316,27 @@ public class ChatService {
         } catch (Exception ex) {
             log.error("Gemini invocation failed: {}", ex.getMessage());
             throw new GeminiServiceException("Failed to obtain response from Gemini.", ex);
+        }
+    }
+
+    private List<ToolCallback> buildToolCallbacks(UserContext user, ToolRunLog runLog) {
+        List<HrmTool> allowed = toolRegistry.toolsFor(user);
+        List<ToolCallback> callbacks = new ArrayList<>(allowed.size());
+        for (HrmTool tool : allowed) {
+            callbacks.add(new HrmToolCallback(tool, user, toolExecutor, runLog, objectMapper));
+        }
+        return callbacks;
+    }
+
+    private String serializeTable(ToolResult.TableData table) {
+        if (table == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(table);
+        } catch (JsonProcessingException ex) {
+            log.warn("Could not serialize table for storage", ex);
+            return null;
         }
     }
 

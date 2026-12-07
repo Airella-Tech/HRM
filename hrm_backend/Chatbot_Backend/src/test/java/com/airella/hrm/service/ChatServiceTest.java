@@ -26,6 +26,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Pageable;
+import com.airella.hrm.tools.ToolExecutor;
+import com.airella.hrm.tools.ToolRegistry;
 
 import java.time.Instant;
 import java.util.List;
@@ -69,6 +71,11 @@ class ChatServiceTest {
 
     private ChatService chatService;
     private UserContext employeeUser;
+        @Mock
+    private ToolRegistry toolRegistry;
+
+    @Mock
+    private ToolExecutor toolExecutor;
 
     @BeforeEach
     void setUp() {
@@ -77,10 +84,14 @@ class ChatServiceTest {
                 chatMessageRepository,
                 chatClientConfig,
                 chatClientProvider,
-                new ObjectMapper()
+                new ObjectMapper(),
+                toolRegistry,
+                toolExecutor
         );
         employeeUser = new UserContext("jwt-token", 7L, "emp@test.com", "EMPLOYEE");
     }
+
+   
 
     @Test
     void sendMessageCreatesConversationCallsGeminiAndSavesMessages() {
