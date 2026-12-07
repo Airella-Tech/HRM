@@ -8,6 +8,7 @@ import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.dto.ConversationSummaryResponse;
 import com.airella.hrm.entity.ChatMessage;
 import com.airella.hrm.entity.Conversation;
+import com.airella.hrm.exception.ConversationAccessDeniedException;
 import com.airella.hrm.exception.ConversationNotFoundException;
 import com.airella.hrm.exception.GeminiConfigurationException;
 import com.airella.hrm.exception.GeminiServiceException;
@@ -42,6 +43,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ChatServiceTest {
+
+    private static final String AREA = "EMPLOYEE";
 
     @Mock
     private ConversationRepository conversationRepository;
@@ -98,6 +101,7 @@ class ChatServiceTest {
 
         ChatMessageResponse response = chatService.sendMessage(
                 employeeUser,
+                AREA,
                 new ChatMessageRequest(null, "How do leave requests work?")
         );
 
@@ -117,7 +121,7 @@ class ChatServiceTest {
     @Test
     void sendMessageIncludesPreviousMessagesForFollowUpContext() {
         UUID convId = UUID.randomUUID();
-        Conversation existing = new Conversation(7L, "Leave policy");
+        Conversation existing = new Conversation(7L, AREA, "Leave policy");
         existing.setId(convId);
 
         ChatMessage prevUser = new ChatMessage(existing, ConversationHistoryResponse.MessageSender.USER, null, "What is leave?");
@@ -125,7 +129,7 @@ class ChatServiceTest {
         ChatMessage prevAssistant = new ChatMessage(existing, ConversationHistoryResponse.MessageSender.ASSISTANT, ChatResponseType.INFORMATION, "Paid time off.");
         prevAssistant.setCreatedAt(Instant.parse("2026-12-03T10:00:05Z"));
 
-        when(conversationRepository.findByIdAndUserId(convId, 7L)).thenReturn(Optional.of(existing));
+        when(conversationRepository.findByIdAndUserIdAndUserRole(convId, 7L, AREA)).thenReturn(Optional.of(existing));
         // Descending order as returned by repository
         when(chatMessageRepository.findByConversationIdAndConversationUserIdOrderByCreatedAtDesc(eq(convId), eq(7L), any(Pageable.class)))
                 .thenReturn(List.of(prevAssistant, prevUser));
@@ -140,6 +144,7 @@ class ChatServiceTest {
 
         ChatMessageResponse response = chatService.sendMessage(
                 employeeUser,
+                AREA,
                 new ChatMessageRequest(convId, "How do I track it?")
         );
 
@@ -158,7 +163,7 @@ class ChatServiceTest {
     void sendMessageRejectsMissingApiKeyAndGeminiErrors() {
         when(chatClientConfig.isGeminiConfigured()).thenReturn(false);
 
-        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, new ChatMessageRequest(null, "Hello")))
+        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, AREA, new ChatMessageRequest(null, "Hello")))
                 .isInstanceOf(GeminiConfigurationException.class);
 
         when(chatClientConfig.isGeminiConfigured()).thenReturn(true);
@@ -168,27 +173,40 @@ class ChatServiceTest {
         when(requestSpec.user(anyString())).thenReturn(requestSpec);
         when(requestSpec.call()).thenThrow(new RuntimeException("Upstream 502"));
 
-        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, new ChatMessageRequest(null, "Hello")))
+        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, AREA, new ChatMessageRequest(null, "Hello")))
                 .isInstanceOf(GeminiServiceException.class);
+    }
+
+    @Test
+    void sendMessageRejectsMissingOrUnknownActiveArea() {
+        ChatMessageRequest request = new ChatMessageRequest(null, "Hello");
+
+        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, null, request))
+                .isInstanceOf(ConversationAccessDeniedException.class);
+        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, "  ", request))
+                .isInstanceOf(ConversationAccessDeniedException.class);
+        assertThatThrownBy(() -> chatService.sendMessage(employeeUser, "SUPERADMIN", request))
+                .isInstanceOf(ConversationAccessDeniedException.class);
     }
 
     @Test
     void historyAndDeleteEnforceOwnership() {
         UUID convId = UUID.randomUUID();
-        Conversation conv = new Conversation(7L, "Test conversation");
+        Conversation conv = new Conversation(7L, AREA, "Test conversation");
         conv.setId(convId);
         conv.setCreatedAt(Instant.now());
         conv.setUpdatedAt(Instant.now());
 
-        when(conversationRepository.findAllByUserIdOrderByUpdatedAtDesc(7L)).thenReturn(List.of(conv));
-        List<ConversationSummaryResponse> summaries = chatService.getConversations(employeeUser);
+        when(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(7L, AREA))
+                .thenReturn(List.of(conv));
+        List<ConversationSummaryResponse> summaries = chatService.getConversations(employeeUser, AREA);
         assertThat(summaries).hasSize(1);
         assertThat(summaries.get(0).conversationId()).isEqualTo(convId);
 
-        when(conversationRepository.findByIdAndUserId(convId, 7L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> chatService.getConversationHistory(employeeUser, convId))
+        when(conversationRepository.findByIdAndUserIdAndUserRole(convId, 7L, AREA)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> chatService.getConversationHistory(employeeUser, AREA, convId))
                 .isInstanceOf(ConversationNotFoundException.class);
-        assertThatThrownBy(() -> chatService.deleteConversation(employeeUser, convId))
+        assertThatThrownBy(() -> chatService.deleteConversation(employeeUser, AREA, convId))
                 .isInstanceOf(ConversationNotFoundException.class);
     }
 }
