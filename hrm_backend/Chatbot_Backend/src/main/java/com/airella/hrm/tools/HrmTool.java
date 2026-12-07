@@ -10,4 +10,9 @@ public interface HrmTool {
     RiskLevel risk();
     Set<String> allowedRoles();    // ADMIN, HR_MANAGER, EMPLOYEE
     ToolResult execute(UserContext user, Map<String, Object> args);
+
+    /** JSON schema of the arguments the AI may pass. Default: no arguments. */
+    default String inputSchema() {
+        return "{\"type\":\"object\",\"properties\":{}}";
+    }
 }
