@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.LinkedHashMap;
 
 import java.util.Map;
 
@@ -62,13 +64,21 @@ public class HrmToolCallback implements ToolCallback {
         }
     }
 
-    /** What the AI sees. The user sees the real table separately. */
+
+        /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
     private String forModel(ToolResult result) {
-        StringBuilder sb = new StringBuilder(result.text() == null ? "" : result.text());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("result", result.text() == null ? "" : result.text());
         if (result.table() != null) {
-            sb.append("\n(The full table is shown to the user automatically. ")
-              .append("Do not repeat every row; summarise briefly.)");
+            out.put("columns", result.table().columns());
+            out.put("rows", result.table().rows());
+            out.put("note", "The full table is shown to the user automatically. "
+                    + "Do not repeat every row; summarise briefly.");
         }
-        return sb.toString();
+        try {
+            return objectMapper.writeValueAsString(out);
+        } catch (JsonProcessingException ex) {
+            return "{\"result\":\"The tool finished.\"}";
+        }
     }
 }

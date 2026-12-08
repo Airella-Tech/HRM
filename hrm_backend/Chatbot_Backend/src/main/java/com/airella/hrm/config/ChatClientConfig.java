@@ -30,7 +30,7 @@ public class ChatClientConfig {
     @Value("${spring.ai.google.genai.api-key:}")
     private String geminiApiKey;
 
-    @Value("${spring.ai.google.genai.chat.options.model:gemini-2.5-flash}")
+    @Value("${spring.ai.google.genai.chat.options.model:gemini-3.5-flash}")
     private String geminiModel;
 
     @Value("classpath:prompts/hrm-system-prompt.txt")

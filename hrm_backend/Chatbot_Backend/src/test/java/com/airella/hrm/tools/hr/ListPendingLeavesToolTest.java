@@ -26,7 +26,7 @@ class ListPendingLeavesToolTest {
 
     @Test
     void buildsTableFromHrBackendResponse() throws Exception {
-        when(api.get(Service.HR, "/api/hr/leave/pending", hr)).thenReturn(mapper.readTree("""
+        when(api.get(Service.EMPLOYEE, "/api/hr/leave/pending", hr)).thenReturn(mapper.readTree("""
                 {"success":true,"data":[
                   {"id":11,"employeeName":"Kasun Perera","leaveTypeName":"Annual",
                    "startDate":"2026-12-10","endDate":"2026-12-12","numberOfDays":3},
@@ -46,7 +46,7 @@ class ListPendingLeavesToolTest {
 
     @Test
     void emptyListGivesPlainMessage() throws Exception {
-        when(api.get(Service.HR, "/api/hr/leave/pending", hr))
+        when(api.get(Service.EMPLOYEE, "/api/hr/leave/pending", hr))
                 .thenReturn(mapper.readTree("{\"success\":true,\"data\":[]}"));
 
         ToolResult result = new ListPendingLeavesTool(api).execute(hr, Map.of());

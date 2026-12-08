@@ -100,7 +100,7 @@ CHATBOT_DB_PASSWORD=your-postgres-password
 CHATBOT_SERVICE_PORT=5009
 
 GEMINI_API_KEY=your-google-ai-studio-api-key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash
 
 # Must be the same secret the User service uses to sign tokens
 JWT_SECRET=your-shared-jwt-secret

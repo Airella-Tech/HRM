@@ -49,7 +49,7 @@ public class ListPendingLeavesTool implements HrmTool {
 
     @Override
     public ToolResult execute(UserContext user, Map<String, Object> args) {
-        JsonNode response = api.get(Service.HR, "/api/hr/leave/pending", user);
+                JsonNode response = api.get(Service.EMPLOYEE, "/api/hr/leave/pending", user);
         JsonNode data = response == null ? null : response.path("data");
 
         if (data == null || !data.isArray() || data.isEmpty()) {
