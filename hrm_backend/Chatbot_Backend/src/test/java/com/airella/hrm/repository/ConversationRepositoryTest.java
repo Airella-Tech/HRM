@@ -27,8 +27,7 @@ class ConversationRepositoryTest {
         @Autowired
         private EntityManager entityManager;
 
-    @Test
-
+        @Test
         void savesAndRetrievesMessagesInChronologicalOrderAndEnforcesOwnershipAndAreaIsolation() {
                 Conversation conv = conversationRepository
                                 .save(new Conversation(101L, "EMPLOYEE", "General HRM question"));
@@ -65,11 +64,13 @@ class ConversationRepositoryTest {
                 assertThat(recentContext).extracting(ChatMessage::getContent)
                                 .containsExactly("Follow-up question", "First reply");
 
-                // Owner in EMPLOYEE area can access; HR area or different user cannot
+                // Owner can find it in the right area
                 assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "EMPLOYEE"))
                                 .isPresent();
-                assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "HR")).isEmpty();
-                assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(101L, "HR")).isEmpty();
+                assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(101L, "EMPLOYEE"))
+                                .hasSize(1);
+
+                // Another user cannot view or list user 101's conversation
                 assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 202L, "EMPLOYEE"))
                                 .isEmpty();
                 assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(202L, "EMPLOYEE"))
@@ -78,8 +79,13 @@ class ConversationRepositoryTest {
                                 .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 202L))
                                 .isEmpty();
 
+                // Same user cannot see it through a different chatbot area
+                assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "HR")).isEmpty();
+                assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(101L, "HR")).isEmpty();
+
                 // Owner delete cascades to messages
-                Conversation owned = conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "EMPLOYEE")
+                Conversation owned = conversationRepository
+                                .findByIdAndUserIdAndUserRole(conv.getId(), 101L, "EMPLOYEE")
                                 .orElseThrow();
                 conversationRepository.delete(owned);
                 entityManager.flush();
