@@ -1,11 +1,13 @@
 package com.airella.hrm.tools;
 
+
 import com.airella.hrm.entity.AuditLog;
 import com.airella.hrm.security.UserContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
 
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +17,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import com.airella.hrm.repository.PendingActionRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @ExtendWith(MockitoExtension.class)
 class ToolExecutorTest {
@@ -40,8 +44,12 @@ class ToolExecutorTest {
         }
     }
 
+        @Mock
+    private PendingActionRepository pendingActionRepository;
+
     private ToolExecutor executor() {
-        return new ToolExecutor(new ToolPermissionService(), auditService);
+        return new ToolExecutor(new ToolPermissionService(), auditService,
+                pendingActionRepository, new ObjectMapper());
     }
 
     @Test

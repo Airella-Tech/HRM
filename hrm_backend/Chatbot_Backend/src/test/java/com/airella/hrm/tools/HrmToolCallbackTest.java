@@ -1,163 +1,210 @@
 package com.airella.hrm.tools;
 
-import com.airella.hrm.security.UserContext;
+import com.airella.hrm.repository.PendingActionRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.model.ModelOptionsUtils;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class HrmToolCallbackTest {
 
     @Mock
+    private ToolExecutor executor;
+
+    @Mock
     private AuditService auditService;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    @Mock
+    private PendingActionRepository pendingActionRepository;
+
+    private final ObjectMapper mapper = new ObjectMapper();
     private final UserContext employee = new UserContext("jwt", 7L, "emp@test.com", "EMPLOYEE");
+    private final UserContext hr = new UserContext("jwt", 2L, "hr@test.com", "HR_MANAGER");
     private ToolRunLog runLog;
 
-    private static final class StubTool implements HrmTool {
-        private final ToolResult result;
-        private final RuntimeException toThrow;
+        private static class StubTool implements HrmTool {
+            private final RiskLevel risk;
+            private final Set<String> roles;
+            private final ToolResult result;
+            private final RuntimeException toThrow;
 
-        private StubTool(ToolResult result, RuntimeException toThrow) {
-            this.result = result;
-            this.toThrow = toThrow;
-        }
 
-        @Override
-        public String name() {
-            return "get_leave_balance";
-        }
-
-        @Override
-        public String description() {
-            return "Test leave balance tool";
-        }
-
-        @Override
-        public RiskLevel risk() {
-            return RiskLevel.READ;
-        }
-
-        @Override
-        public Set<String> allowedRoles() {
-            return Set.of("EMPLOYEE");
-        }
-
-        @Override
-        public ToolResult execute(UserContext user, Map<String, Object> args) {
-            if (toThrow != null) {
-                throw toThrow;
+            StubTool(RiskLevel risk, Set<String> roles, ToolResult result, RuntimeException toThrow) {
+                this.risk = risk;
+                this.roles = roles;
+                this.result = result;
+                this.toThrow = toThrow;
             }
-            return result;
+
+
+            @Override
+            public String name() {
+                return "fake_tool";
+            }
+
+            @Override
+            public String description() {
+                return "fake";
+            }
+
+            @Override
+            public RiskLevel risk() {
+                return risk;
+            }
+
+            @Override
+            public Set<String> allowedRoles() {
+                return roles;
+            }
+
+            @Override
+            public ToolResult execute(UserContext user, Map<String, Object> args) {
+                if (toThrow != null) {
+                    throw toThrow;
+                }
+                return result;
+            }
         }
-    }
 
-    @BeforeEach
-    void setUp() {
-        runLog = new ToolRunLog();
-    }
+        @BeforeEach
+        void setUp() {
+            runLog = new ToolRunLog();
+        }
 
-    private HrmToolCallback callbackFor(HrmTool tool) {
-        ToolExecutor executor = new ToolExecutor(new ToolPermissionService(), auditService);
-        return new HrmToolCallback(tool, employee, executor, runLog, objectMapper);
-    }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> parseLikeGoogleGenAi(String json) throws Exception {
-        Object parsed = ModelOptionsUtils.OBJECT_MAPPER.readValue(json, Object.class);
-        assertThat(parsed).isInstanceOf(Map.class);
-        return (Map<String, Object>) parsed;
-    }
+        private HrmToolCallback mockedCallback(HrmTool tool, UserContext user) {
+            return new HrmToolCallback(tool, user, executor, runLog, mapper);
+        }
 
-    @Test
-    void returnsValidJsonForSuccessfulTextResult() throws Exception {
-        HrmTool tool = new StubTool(ToolResult.text("You currently have no pending requests."), null);
-        HrmToolCallback callback = callbackFor(tool);
-
-        String responseJson = callback.call("{}");
-        Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
-
-        assertThat(parsed.get("result")).isEqualTo("You currently have no pending requests.");
-        assertThat(runLog.results()).hasSize(1);
-    }
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> parseLikeGoogleGenAi(String json) throws Exception {
+            Object parsed = ModelOptionsUtils.OBJECT_MAPPER.readValue(json, Object.class);
+            assertThat(parsed).isInstanceOf(Map.class);
+            return (Map<String, Object>) parsed;
+        }
 
     @Test
-    void preservesTableSummaryInstructionInsideJsonResponse() throws Exception {
-        ToolResult tableResult = ToolResult.table(
-                "Here are your leave balances for 2 leave types based on approved leave usage.",
-                new ToolResult.TableData(
-                        List.of("Leave Type", "Year", "Total Days", "Used Days", "Remaining Days"),
-                        List.of(List.of("Annual Leave", "2026", "14", "6", "8"))),
-                new ToolResult.Link("Open Leave Page", "/employee/leave"));
-        HrmToolCallback callback = callbackFor(new StubTool(tableResult, null));
 
-        String responseJson = callback.call("{}");
-        Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
+        void plainTextResultIsReturnedAsValidJson() throws Exception {
+            HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("unused"), null);
+            when(executor.run(any(), any(), any()))
+                    .thenReturn(ToolResult.text("There are no pending leave requests right now."));
 
-        assertThat((String) parsed.get("result"))
-                .contains("Here are your leave balances for 2 leave types based on approved leave usage.")
+            String output = mockedCallback(tool, hr).call("{}");
+
+            JsonNode json = mapper.readTree(output);
+            assertThat(json.get("result").asText())
+                    .isEqualTo("There are no pending leave requests right now.");
+            Map<String, Object> parsed = parseLikeGoogleGenAi(output);
+            assertThat(parsed.get("result")).isEqualTo("There are no pending leave requests right now.");
+            assertThat(runLog.results()).hasSize(1);
+        }
+
+    @Test
+
+    void tableResultIsReturnedAsJsonWithSummaryAndRecordedForTheUser() throws Exception {
+        ToolResult table = ToolResult.table(
+                "There is 1 pending leave request.",
+                new ToolResult.TableData(List.of("ID", "Employee"), List.of(List.of("11", "Kasun"))),
+                null);
+        HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), table, null);
+        when(executor.run(any(), any(), any())).thenReturn(table);
+
+        String output = mockedCallback(tool, hr).call("{}");
+
+        JsonNode json = mapper.readTree(output);
+        assertThat(json.get("result").asText()).isEqualTo("There is 1 pending leave request.");
+        assertThat(json.get("rows").get(0).get(1).asText()).isEqualTo("Kasun");
+        assertThat(json.get("note").asText())
                 .contains("The full table is shown to the user automatically.")
                 .contains("Do not repeat every row; summarise briefly.");
-        assertThat(runLog.lastTable()).isEqualTo(tableResult);
+        parseLikeGoogleGenAi(output);
+        assertThat(runLog.lastTable()).isSameAs(table);
     }
 
-    @Test
-    void handlesEmptyOrNullTextAndNullToolResultSafelyAsValidJson() throws Exception {
-        HrmToolCallback emptyTextCallback = callbackFor(new StubTool(ToolResult.text(""), null));
-        Map<String, Object> emptyParsed = parseLikeGoogleGenAi(emptyTextCallback.call("{}"));
-        assertThat(emptyParsed.get("result")).isEqualTo("");
+        @Test
+        void actionToolsPrepareConfirmationWithoutExecutingWrite() throws Exception {
+            HrmTool actionTool = new StubTool(RiskLevel.ACTION, Set.of("HR_MANAGER"), null, null);
+            when(executor.prepareAction(eq(hr), eq(actionTool), any(), eq(runLog)))
+                    .thenReturn(ToolResult.confirm("Approve leave #11 for Kasun"));
 
-        HrmToolCallback nullTextCallback = callbackFor(new StubTool(ToolResult.text(null), null));
-        Map<String, Object> nullTextParsed = parseLikeGoogleGenAi(nullTextCallback.forModel(ToolResult.text(null)));
-        assertThat(nullTextParsed.get("result")).isEqualTo("");
+            String output = mockedCallback(actionTool, hr).call("{\"leaveId\":11}");
 
-        Map<String, Object> nullResultParsed = parseLikeGoogleGenAi(nullTextCallback.forModel(null));
-        assertThat(nullResultParsed.get("result")).isEqualTo("");
-    }
+            verify(executor).prepareAction(eq(hr), eq(actionTool), any(), eq(runLog));
+            Map<String, Object> parsed = parseLikeGoogleGenAi(output);
+            assertThat((String) parsed.get("result"))
+                    .contains("Approve leave #11 for Kasun")
+                    .contains("NOTHING has been changed yet");
+        }
 
-    @Test
-    void returnsValidJsonWhenToolExecutionFails() throws Exception {
-        HrmTool failingTool = new StubTool(null, new IllegalStateException("downstream connection refused"));
-        HrmToolCallback callback = callbackFor(failingTool);
+        @Test
+        void garbageArgumentsAreIgnoredInsteadOfFailing() throws Exception {
+            HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("ok"), null);
+            when(executor.run(any(), any(), any())).thenReturn(ToolResult.text("ok"));
 
-        String responseJson = callback.call("{}");
-        Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
+            String output = mockedCallback(tool, hr).call("not json at all");
 
-        assertThat((String) parsed.get("result"))
-                .contains("couldn't complete that right now")
-                .doesNotContain("connection refused");
-    }
+            assertThat(mapper.readTree(output).get("result").asText()).isEqualTo("ok");
+        }
 
-    @Test
-    void fallsBackToValidJsonIfSerializationFails() throws Exception {
-        ObjectMapper brokenMapper = mock(ObjectMapper.class);
-        when(brokenMapper.writeValueAsString(any()))
-                .thenThrow(new JsonProcessingException("boom") {});
-        ToolExecutor executor = mock(ToolExecutor.class);
-        HrmTool tool = new StubTool(ToolResult.text("OK"), null);
-        when(executor.run(eq(employee), eq(tool), any())).thenReturn(ToolResult.text("OK"));
+        @Test
+        void handlesEmptyOrNullTextAndNullToolResultSafelyAsValidJson() throws Exception {
+            HrmTool tool = new StubTool(RiskLevel.READ, Set.of("EMPLOYEE"), ToolResult.text(""), null);
+            when(executor.run(any(), any(), any())).thenReturn(ToolResult.text(""));
+            HrmToolCallback callback = mockedCallback(tool, employee);
 
-        HrmToolCallback callback = new HrmToolCallback(tool, employee, executor, runLog, brokenMapper);
-        String responseJson = callback.call("");
-        Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
+            Map<String, Object> emptyParsed = parseLikeGoogleGenAi(callback.call("{}"));
+            assertThat(emptyParsed.get("result")).isEqualTo("");
 
-        assertThat((String) parsed.get("result"))
-                .contains("could not be serialized");
-    }
-}
+            Map<String, Object> nullTextParsed = parseLikeGoogleGenAi(callback.forModel(ToolResult.text(null)));
+            assertThat(nullTextParsed.get("result")).isEqualTo("");
+
+            Map<String, Object> nullResultParsed = parseLikeGoogleGenAi(callback.forModel(null));
+            assertThat(nullResultParsed.get("result")).isEqualTo("");
+        }
+
+        @Test
+        void returnsValidJsonWhenToolExecutionFails() throws Exception {
+            ToolExecutor realExecutor = new ToolExecutor(
+                    new ToolPermissionService(), auditService, pendingActionRepository, mapper);
+            HrmTool failingTool = new StubTool(
+                    RiskLevel.READ, Set.of("EMPLOYEE"), null,
+                    new IllegalStateException("downstream connection refused"));
+            HrmToolCallback callback = new HrmToolCallback(failingTool, employee, realExecutor, runLog, mapper);
+
+            String responseJson = callback.call("{}");
+            Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
+
+            assertThat((String) parsed.get("result"))
+                    .contains("couldn't complete that right now")
+                    .doesNotContain("connection refused");
+        }
+
+        @Test
+        void fallsBackToValidJsonIfSerializationFails() throws Exception {
+            ObjectMapper brokenMapper = mock(ObjectMapper.class);
+            when(brokenMapper.writeValueAsString(any()))
+                    .thenThrow(new JsonProcessingException("boom") {
+                    });
+            HrmTool tool = new StubTool(RiskLevel.READ, Set.of("EMPLOYEE"), ToolResult.text("OK"), null);
+            when(executor.run(eq(employee), eq(tool), any())).thenReturn(ToolResult.text("OK"));
+
+            HrmToolCallback callback = new HrmToolCallback(tool, employee, executor, runLog, brokenMapper);
+            String responseJson = callback.call("");
+            Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
+
+            assertThat((String) parsed.get("result"))
+                    .contains("could not be serialized");
+        }

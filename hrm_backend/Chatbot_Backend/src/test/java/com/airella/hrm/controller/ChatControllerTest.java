@@ -1,5 +1,6 @@
 package com.airella.hrm.controller;
 
+import com.airella.hrm.service.ConfirmationService;
 import com.airella.hrm.config.SecurityConfig;
 import com.airella.hrm.dto.ChatMessageResponse;
 import com.airella.hrm.dto.ChatResponseType;
@@ -64,6 +65,9 @@ class ChatControllerTest {
 
         @MockitoBean
         private ActiveAreaAuthorizationService activeAreaAuthorizationService;
+
+            @MockitoBean
+    private ConfirmationService confirmationService;
 
         @Value("${jwt.secret}")
         private String jwtSecret;
