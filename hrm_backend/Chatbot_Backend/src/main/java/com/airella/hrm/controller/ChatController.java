@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
+import com.airella.hrm.dto.ConfirmActionRequest;
+import com.airella.hrm.service.ConfirmationService;
 
 /**
  * Common REST API endpoints for the HRM AI Chatbot.
@@ -24,12 +26,16 @@ import java.util.UUID;
 @RequestMapping("/api/chat")
 public class ChatController {
 
-    private final ChatService chatService;
+       private final ChatService chatService;
     private final ActiveAreaAuthorizationService activeAreaAuthorizationService;
+    private final ConfirmationService confirmationService;
 
-    public ChatController(ChatService chatService,ActiveAreaAuthorizationService activeAreaAuthorizationService) {
+    public ChatController(ChatService chatService,
+                          ActiveAreaAuthorizationService activeAreaAuthorizationService,
+                          ConfirmationService confirmationService) {
         this.chatService = chatService;
         this.activeAreaAuthorizationService = activeAreaAuthorizationService;
+        this.confirmationService = confirmationService;
     }
 
     @PostMapping("/message")
@@ -45,6 +51,15 @@ public class ChatController {
         return ResponseEntity.ok(
                 chatService.sendMessage(user, verifiedArea, request)
         );
+    }
+        @PostMapping("/confirm")
+    public ResponseEntity<ChatMessageResponse> confirmAction(
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
+            @Valid @RequestBody ConfirmActionRequest request
+    ) {
+        String verifiedArea = activeAreaAuthorizationService.authorize(activeArea, user);
+        return ResponseEntity.ok(confirmationService.resolve(user, verifiedArea, request));
     }
 
     @GetMapping("/history")

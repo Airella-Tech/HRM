@@ -2,11 +2,14 @@ package com.airella.hrm.tools;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
-/** Per-request list of tool results. Created fresh for every chat message. */
+/** Per-request record of tool results. Created fresh for every chat message. */
 public class ToolRunLog {
 
     private final List<ToolResult> results = new ArrayList<>();
+    private UUID pendingId;
+    private String pendingSummary;
 
     public void add(ToolResult result) {
         results.add(result);
@@ -24,5 +27,22 @@ public class ToolRunLog {
             }
         }
         return null;
+    }
+
+    public void setPending(UUID id, String summary) {
+        this.pendingId = id;
+        this.pendingSummary = summary;
+    }
+
+    public boolean hasPending() {
+        return pendingId != null;
+    }
+
+    public UUID pendingId() {
+        return pendingId;
+    }
+
+    public String pendingSummary() {
+        return pendingSummary;
     }
 }

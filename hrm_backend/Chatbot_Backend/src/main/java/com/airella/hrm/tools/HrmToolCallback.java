@@ -40,10 +40,12 @@ public class HrmToolCallback implements ToolCallback {
                 .build();
     }
 
-    @Override
+        @Override
     public String call(String toolInput) {
         Map<String, Object> args = parseArgs(toolInput);
-        ToolResult result = executor.run(user, tool, args);
+        ToolResult result = tool.risk() == RiskLevel.ACTION
+                ? executor.prepareAction(user, tool, args, runLog)
+                : executor.run(user, tool, args);
         runLog.add(result);
         return forModel(result);
     }
@@ -65,15 +67,21 @@ public class HrmToolCallback implements ToolCallback {
     }
 
 
-        /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
+            /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
     private String forModel(ToolResult result) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("result", result.text() == null ? "" : result.text());
-        if (result.table() != null) {
-            out.put("columns", result.table().columns());
-            out.put("rows", result.table().rows());
-            out.put("note", "The full table is shown to the user automatically. "
-                    + "Do not repeat every row; summarise briefly.");
+        if (result.needsConfirmation()) {
+            out.put("result", "The user has been asked to confirm: " + result.text()
+                    + " NOTHING has been changed yet. Tell the user to press Confirm or Cancel. "
+                    + "Never say it is done.");
+        } else {
+            out.put("result", result.text() == null ? "" : result.text());
+            if (result.table() != null) {
+                out.put("columns", result.table().columns());
+                out.put("rows", result.table().rows());
+                out.put("note", "The full table is shown to the user automatically. "
+                        + "Do not repeat every row; summarise briefly.");
+            }
         }
         try {
             return objectMapper.writeValueAsString(out);

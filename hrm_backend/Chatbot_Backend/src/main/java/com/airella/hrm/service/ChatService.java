@@ -78,7 +78,7 @@ public class ChatService {
         this.toolExecutor = toolExecutor;
     }
 
-    @Transactional
+       @Transactional
     public ChatMessageResponse sendMessage(
             UserContext user,
             String activeArea,
@@ -99,12 +99,20 @@ public class ChatService {
         ToolRunLog runLog = new ToolRunLog();
         String aiReply = callGemini(user, contextMessages, promptText, runLog);
 
-        // If a tool produced a table, show that real table instead of the AI's retyped version.
+        // What the user sees: a confirmation card, a real table from a tool, or the AI's text.
+        ChatResponseType responseType = ChatResponseType.INFORMATION;
+        String replyText = aiReply;
         ToolResult tableResult = runLog.lastTable();
-        ChatResponseType responseType = tableResult != null
-                ? ChatResponseType.TABLE
-                : ChatResponseType.INFORMATION;
-        String replyText = tableResult != null ? tableResult.text() : aiReply;
+        UUID confirmationId = null;
+        if (runLog.hasPending()) {
+            responseType = ChatResponseType.CONFIRMATION;
+            replyText = runLog.pendingSummary();
+            confirmationId = runLog.pendingId();
+            tableResult = null;
+        } else if (tableResult != null) {
+            responseType = ChatResponseType.TABLE;
+            replyText = tableResult.text();
+        }
 
         if (isNewConversation) {
             conversation = conversationRepository.save(conversation);
@@ -112,6 +120,14 @@ public class ChatService {
             conversation.touch();
             conversationRepository.save(conversation);
         }
+
+        // Old confirmation cards must not come back as live buttons when history is reloaded.
+        ChatResponseType storedType = responseType == ChatResponseType.CONFIRMATION
+                ? ChatResponseType.INFORMATION
+                : responseType;
+        String storedText = responseType == ChatResponseType.CONFIRMATION
+                ? replyText + " (waiting for your confirmation)"
+                : replyText;
 
         ChatMessage userMessage = new ChatMessage(
                 conversation,
@@ -122,8 +138,8 @@ public class ChatService {
         ChatMessage assistantMessage = new ChatMessage(
                 conversation,
                 ConversationHistoryResponse.MessageSender.ASSISTANT,
-                responseType,
-                replyText
+                storedType,
+                storedText
         );
         if (tableResult != null) {
             assistantMessage.setTableJson(serializeTable(tableResult.table()));
@@ -139,7 +155,8 @@ public class ChatService {
                 responseType,
                 replyText,
                 tableResult != null ? tableResult.table() : null,
-                tableResult != null ? tableResult.link() : null
+                tableResult != null ? tableResult.link() : null,
+                confirmationId
         );
     }
 
