@@ -23,9 +23,8 @@ public class ChatClientConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ChatClientConfig.class);
 
-    private static final String FALLBACK_SYSTEM_PROMPT =
-            "You are the Airella HRM AI Assistant. Provide clear, helpful, and concise guidance "
-                    + "for general Human Resource Management workflows across Employee, HR, Recruitment, and Admin areas.";
+    private static final String FALLBACK_SYSTEM_PROMPT = "You are the Airella HRM AI Assistant. Provide clear, helpful, and concise guidance "
+            + "for general Human Resource Management workflows across Employee, HR, Recruitment, and Admin areas.";
 
     @Value("${spring.ai.google.genai.api-key:}")
     private String geminiApiKey;
@@ -42,7 +41,8 @@ public class ChatClientConfig {
     void init() {
         this.systemPrompt = loadSystemPrompt();
         if (!isGeminiConfigured()) {
-            log.warn("GEMINI_API_KEY is not configured. Chatbot service started, but chat requests will return 503 until GEMINI_API_KEY is provided.");
+            log.warn(
+                    "GEMINI_API_KEY is not configured. Chatbot service started, but chat requests will return 503 until GEMINI_API_KEY is provided.");
         } else {
             log.info("Gemini ChatClient configuration initialized (model={}).", geminiModel);
         }
@@ -73,7 +73,8 @@ public class ChatClientConfig {
             return FALLBACK_SYSTEM_PROMPT;
         }
         try {
-            String loaded = StreamUtils.copyToString(systemPromptResource.getInputStream(), StandardCharsets.UTF_8).trim();
+            String loaded = StreamUtils.copyToString(systemPromptResource.getInputStream(), StandardCharsets.UTF_8)
+                    .trim();
             return loaded.isEmpty() ? FALLBACK_SYSTEM_PROMPT : loaded;
         } catch (IOException ex) {
             log.warn("Failed to read system prompt resource; using fallback HRM system prompt.", ex);

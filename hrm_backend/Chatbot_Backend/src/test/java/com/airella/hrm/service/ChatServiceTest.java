@@ -51,27 +51,28 @@ class ChatServiceTest {
     @Mock
     private ConversationRepository conversationRepository;
 
-    @Mock
-    private ChatMessageRepository chatMessageRepository;
+        @Mock
+        private ChatMessageRepository chatMessageRepository;
 
-    @Mock
-    private ChatClientConfig chatClientConfig;
+        @Mock
+        private ChatClientConfig chatClientConfig;
 
-    @Mock
-    private ObjectProvider<ChatClient> chatClientProvider;
+        @Mock
+        private ObjectProvider<ChatClient> chatClientProvider;
 
-    @Mock
-    private ChatClient chatClient;
+        @Mock
+        private ChatClient chatClient;
 
-    @Mock
-    private ChatClient.ChatClientRequestSpec requestSpec;
+        @Mock
+        private ChatClient.ChatClientRequestSpec requestSpec;
 
-    @Mock
-    private ChatClient.CallResponseSpec callResponseSpec;
+        @Mock
+        private ChatClient.CallResponseSpec callResponseSpec;
 
     private ChatService chatService;
     private UserContext employeeUser;
-        @Mock
+
+    @Mock
     private ToolRegistry toolRegistry;
 
     @Mock
@@ -91,8 +92,6 @@ class ChatServiceTest {
         employeeUser = new UserContext("jwt-token", 7L, "emp@test.com", "EMPLOYEE");
     }
 
-   
-
     @Test
     void sendMessageCreatesConversationCallsGeminiAndSavesMessages() {
         when(chatClientConfig.isGeminiConfigured()).thenReturn(true);
@@ -103,12 +102,12 @@ class ChatServiceTest {
         when(requestSpec.call()).thenReturn(callResponseSpec);
         when(callResponseSpec.content()).thenReturn("Leave requests are submitted through the HRM Leave portal.");
 
-        UUID newConvId = UUID.randomUUID();
-        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
-            Conversation saved = inv.getArgument(0);
-            saved.setId(newConvId);
-            return saved;
-        });
+                UUID newConvId = UUID.randomUUID();
+                when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+                        Conversation saved = inv.getArgument(0);
+                        saved.setId(newConvId);
+                        return saved;
+                });
 
         ChatMessageResponse response = chatService.sendMessage(
                 employeeUser,
@@ -116,18 +115,18 @@ class ChatServiceTest {
                 new ChatMessageRequest(null, "How do leave requests work?")
         );
 
-        assertThat(response.conversationId()).isEqualTo(newConvId);
-        assertThat(response.type()).isEqualTo(ChatResponseType.INFORMATION);
-        assertThat(response.text()).isEqualTo("Leave requests are submitted through the HRM Leave portal.");
+                assertThat(response.conversationId()).isEqualTo(newConvId);
+                assertThat(response.type()).isEqualTo(ChatResponseType.INFORMATION);
+                assertThat(response.text()).isEqualTo("Leave requests are submitted through the HRM Leave portal.");
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<ChatMessage>> savedMsgsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(chatMessageRepository).saveAll(savedMsgsCaptor.capture());
-        List<ChatMessage> savedMsgs = savedMsgsCaptor.getValue();
-        assertThat(savedMsgs).hasSize(2);
-        assertThat(savedMsgs.get(0).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.USER);
-        assertThat(savedMsgs.get(1).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.ASSISTANT);
-    }
+                @SuppressWarnings("unchecked")
+                ArgumentCaptor<List<ChatMessage>> savedMsgsCaptor = ArgumentCaptor.forClass(List.class);
+                verify(chatMessageRepository).saveAll(savedMsgsCaptor.capture());
+                List<ChatMessage> savedMsgs = savedMsgsCaptor.getValue();
+                assertThat(savedMsgs).hasSize(2);
+                assertThat(savedMsgs.get(0).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.USER);
+                assertThat(savedMsgs.get(1).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.ASSISTANT);
+        }
 
     @Test
     void sendMessageIncludesPreviousMessagesForFollowUpContext() {
@@ -135,23 +134,26 @@ class ChatServiceTest {
         Conversation existing = new Conversation(7L, AREA, "Leave policy");
         existing.setId(convId);
 
-        ChatMessage prevUser = new ChatMessage(existing, ConversationHistoryResponse.MessageSender.USER, null, "What is leave?");
-        prevUser.setCreatedAt(Instant.parse("2026-12-03T10:00:00Z"));
-        ChatMessage prevAssistant = new ChatMessage(existing, ConversationHistoryResponse.MessageSender.ASSISTANT, ChatResponseType.INFORMATION, "Paid time off.");
-        prevAssistant.setCreatedAt(Instant.parse("2026-12-03T10:00:05Z"));
+                ChatMessage prevUser = new ChatMessage(existing, ConversationHistoryResponse.MessageSender.USER, null,
+                                "What is leave?");
+                prevUser.setCreatedAt(Instant.parse("2026-12-03T10:00:00Z"));
+                ChatMessage prevAssistant = new ChatMessage(existing,
+                                ConversationHistoryResponse.MessageSender.ASSISTANT, ChatResponseType.INFORMATION,
+                                "Paid time off.");
+                prevAssistant.setCreatedAt(Instant.parse("2026-12-03T10:00:05Z"));
 
         when(conversationRepository.findByIdAndUserIdAndUserRole(convId, 7L, AREA)).thenReturn(Optional.of(existing));
         // Descending order as returned by repository
         when(chatMessageRepository.findByConversationIdAndConversationUserIdOrderByCreatedAtDesc(eq(convId), eq(7L), any(Pageable.class)))
                 .thenReturn(List.of(prevAssistant, prevUser));
 
-        when(chatClientConfig.isGeminiConfigured()).thenReturn(true);
-        when(chatClientProvider.getIfAvailable()).thenReturn(chatClient);
-        when(chatClient.prompt()).thenReturn(requestSpec);
-        when(requestSpec.messages(anyList())).thenReturn(requestSpec);
-        when(requestSpec.user(anyString())).thenReturn(requestSpec);
-        when(requestSpec.call()).thenReturn(callResponseSpec);
-        when(callResponseSpec.content()).thenReturn("You can track approval status in your dashboard.");
+                when(chatClientConfig.isGeminiConfigured()).thenReturn(true);
+                when(chatClientProvider.getIfAvailable()).thenReturn(chatClient);
+                when(chatClient.prompt()).thenReturn(requestSpec);
+                when(requestSpec.messages(anyList())).thenReturn(requestSpec);
+                when(requestSpec.user(anyString())).thenReturn(requestSpec);
+                when(requestSpec.call()).thenReturn(callResponseSpec);
+                when(callResponseSpec.content()).thenReturn("You can track approval status in your dashboard.");
 
         ChatMessageResponse response = chatService.sendMessage(
                 employeeUser,
@@ -159,16 +161,16 @@ class ChatServiceTest {
                 new ChatMessageRequest(convId, "How do I track it?")
         );
 
-        assertThat(response.text()).contains("track approval status");
+                assertThat(response.text()).contains("track approval status");
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<Message>> contextCaptor = ArgumentCaptor.forClass(List.class);
-        verify(requestSpec).messages(contextCaptor.capture());
-        List<Message> context = contextCaptor.getValue();
-        assertThat(context).hasSize(2);
-        assertThat(context.get(0).getText()).isEqualTo("What is leave?");
-        assertThat(context.get(1).getText()).isEqualTo("Paid time off.");
-    }
+                @SuppressWarnings("unchecked")
+                ArgumentCaptor<List<Message>> contextCaptor = ArgumentCaptor.forClass(List.class);
+                verify(requestSpec).messages(contextCaptor.capture());
+                List<Message> context = contextCaptor.getValue();
+                assertThat(context).hasSize(2);
+                assertThat(context.get(0).getText()).isEqualTo("What is leave?");
+                assertThat(context.get(1).getText()).isEqualTo("Paid time off.");
+        }
 
     @Test
     void sendMessageRejectsMissingApiKeyAndGeminiErrors() {
@@ -201,7 +203,7 @@ class ChatServiceTest {
     }
 
     @Test
-    void historyAndDeleteEnforceOwnership() {
+    void historyAndDeleteEnforceOwnershipAndActiveArea() {
         UUID convId = UUID.randomUUID();
         Conversation conv = new Conversation(7L, AREA, "Test conversation");
         conv.setId(convId);
@@ -219,5 +221,8 @@ class ChatServiceTest {
                 .isInstanceOf(ConversationNotFoundException.class);
         assertThatThrownBy(() -> chatService.deleteConversation(employeeUser, AREA, convId))
                 .isInstanceOf(ConversationNotFoundException.class);
+
+        assertThatThrownBy(() -> chatService.getConversations(employeeUser, "INVALID_AREA"))
+                .isInstanceOf(ConversationAccessDeniedException.class);
     }
 }
