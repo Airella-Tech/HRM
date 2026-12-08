@@ -1,4 +1,3 @@
-
 import { getRoleConfig } from "../utils/mockResponses";
 
 const CHATBOT_API_URL =
@@ -48,10 +47,7 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
       const errorData = await response.json();
 
       message =
-        errorData.message ||
-        errorData.error ||
-        errorData.detail ||
-        message;
+        errorData.message || errorData.error || errorData.detail || message;
     } catch {
       message = response.statusText || message;
     }
@@ -66,7 +62,8 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
 
     if (response.status === 503) {
       throw new Error(
-        "The chatbot could not verify your area access. Please try again later."
+        message ||
+          "The chatbot service is temporarily unavailable. Please try again later.",
       );
     }
 
@@ -171,7 +168,7 @@ export const chatbotApi = {
     const data = await request(
       `/history/${encodeURIComponent(conversationId)}`,
       {},
-      activeArea
+      activeArea,
     );
 
     return {
@@ -195,7 +192,7 @@ export const chatbotApi = {
           message,
         }),
       },
-      activeArea
+      activeArea,
     );
 
     return {
@@ -214,7 +211,7 @@ export const chatbotApi = {
       {
         method: "DELETE",
       },
-      activeArea
+      activeArea,
     );
   },
 
