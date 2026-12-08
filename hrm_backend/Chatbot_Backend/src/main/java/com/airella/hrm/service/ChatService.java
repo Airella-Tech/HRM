@@ -35,6 +35,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.airella.hrm.security.InputSanitizer;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -86,7 +87,10 @@ public class ChatService {
     ) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-        String promptText = request.message().trim();
+                String promptText = InputSanitizer.clean(request.message());
+        if (promptText.isEmpty()) {
+            throw new IllegalArgumentException("Message must not be empty.");
+        }
 
         boolean isNewConversation = request.conversationId() == null;
         Conversation conversation = isNewConversation

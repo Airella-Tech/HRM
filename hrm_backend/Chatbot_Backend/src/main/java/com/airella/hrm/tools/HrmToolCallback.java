@@ -13,6 +13,8 @@ import java.util.Map;
 
 /** Exposes one HrmTool to the AI, bound to the current user. Created per request. */
 public class HrmToolCallback implements ToolCallback {
+        private static final int MAX_TOOL_CALLS_PER_MESSAGE = 5;
+    private static final int MAX_TOOL_INPUT_LENGTH = 2000;
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
@@ -42,6 +44,10 @@ public class HrmToolCallback implements ToolCallback {
 
         @Override
     public String call(String toolInput) {
+        if (runLog.nextCall() > MAX_TOOL_CALLS_PER_MESSAGE) {
+            return "{\"result\":\"Too many tool calls for one message. "
+                    + "Stop and answer the user with what you already have.\"}";
+        }
         Map<String, Object> args = parseArgs(toolInput);
         ToolResult result = tool.risk() == RiskLevel.ACTION
                 ? executor.prepareAction(user, tool, args, runLog)
@@ -56,7 +62,7 @@ public class HrmToolCallback implements ToolCallback {
     }
 
     private Map<String, Object> parseArgs(String toolInput) {
-        if (toolInput == null || toolInput.isBlank()) {
+                if (toolInput == null || toolInput.isBlank() || toolInput.length() > MAX_TOOL_INPUT_LENGTH) {
             return Map.of();
         }
         try {
