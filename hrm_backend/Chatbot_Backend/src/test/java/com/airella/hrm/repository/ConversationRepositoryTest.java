@@ -18,59 +18,76 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DataJpaTest
 class ConversationRepositoryTest {
 
-    @Autowired
-    private ConversationRepository conversationRepository;
+        @Autowired
+        private ConversationRepository conversationRepository;
 
-    @Autowired
-    private ChatMessageRepository chatMessageRepository;
+        @Autowired
+        private ChatMessageRepository chatMessageRepository;
 
-    @Autowired
-    private EntityManager entityManager;
+        @Autowired
+        private EntityManager entityManager;
 
     @Test
-    void savesAndRetrievesMessagesInChronologicalOrderAndEnforcesOwnership() {
-        Conversation conv = conversationRepository.save(new Conversation(101L, "General HRM question"));
 
-        Instant t1 = Instant.parse("2026-12-03T10:00:00Z");
-        Instant t2 = Instant.parse("2026-12-03T10:00:05Z");
-        Instant t3 = Instant.parse("2026-12-03T10:00:10Z");
+        void savesAndRetrievesMessagesInChronologicalOrderAndEnforcesOwnershipAndAreaIsolation() {
+                Conversation conv = conversationRepository
+                                .save(new Conversation(101L, "EMPLOYEE", "General HRM question"));
 
-        ChatMessage m1 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.USER, null, "First prompt");
-        m1.setCreatedAt(t1);
-        ChatMessage m2 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.ASSISTANT, ChatResponseType.INFORMATION, "First reply");
-        m2.setCreatedAt(t2);
-        ChatMessage m3 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.USER, null, "Follow-up question");
-        m3.setCreatedAt(t3);
+                Instant t1 = Instant.parse("2026-12-03T10:00:00Z");
+                Instant t2 = Instant.parse("2026-12-03T10:00:05Z");
+                Instant t3 = Instant.parse("2026-12-03T10:00:10Z");
 
-        conv.addMessage(m1);
-        conv.addMessage(m2);
-        conv.addMessage(m3);
-        chatMessageRepository.saveAll(List.of(m3, m1, m2));
-        entityManager.flush();
-        entityManager.clear();
+                ChatMessage m1 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.USER, null,
+                                "First prompt");
+                m1.setCreatedAt(t1);
+                ChatMessage m2 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.ASSISTANT,
+                                ChatResponseType.INFORMATION, "First reply");
+                m2.setCreatedAt(t2);
+                ChatMessage m3 = new ChatMessage(conv, ConversationHistoryResponse.MessageSender.USER, null,
+                                "Follow-up question");
+                m3.setCreatedAt(t3);
 
-        List<ChatMessage> ordered = chatMessageRepository
-                .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 101L);
-        assertThat(ordered).extracting(ChatMessage::getContent)
-                .containsExactly("First prompt", "First reply", "Follow-up question");
+                conv.addMessage(m1);
+                conv.addMessage(m2);
+                conv.addMessage(m3);
+                chatMessageRepository.saveAll(List.of(m3, m1, m2));
+                entityManager.flush();
+                entityManager.clear();
 
-        List<ChatMessage> recentContext = chatMessageRepository
-                .findByConversationIdAndConversationUserIdOrderByCreatedAtDesc(conv.getId(), 101L, PageRequest.of(0, 2));
-        assertThat(recentContext).extracting(ChatMessage::getContent)
-                .containsExactly("Follow-up question", "First reply");
+                List<ChatMessage> ordered = chatMessageRepository
+                                .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 101L);
+                assertThat(ordered).extracting(ChatMessage::getContent)
+                                .containsExactly("First prompt", "First reply", "Follow-up question");
 
-        // Another user cannot view, list, or delete user 101's conversation
-        assertThat(conversationRepository.findByIdAndUserId(conv.getId(), 202L)).isEmpty();
-        assertThat(conversationRepository.findAllByUserIdOrderByUpdatedAtDesc(202L)).isEmpty();
-        assertThat(chatMessageRepository.findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 202L)).isEmpty();
-        assertThat(conversationRepository.deleteByIdAndUserId(conv.getId(), 202L)).isZero();
+                List<ChatMessage> recentContext = chatMessageRepository
+                                .findByConversationIdAndConversationUserIdOrderByCreatedAtDesc(conv.getId(), 101L,
+                                                PageRequest.of(0, 2));
+                assertThat(recentContext).extracting(ChatMessage::getContent)
+                                .containsExactly("Follow-up question", "First reply");
 
-        // Owner delete cascades to messages
-        assertThat(conversationRepository.deleteByIdAndUserId(conv.getId(), 101L)).isEqualTo(1L);
-        entityManager.flush();
-        entityManager.clear();
+                // Owner in EMPLOYEE area can access; HR area or different user cannot
+                assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "EMPLOYEE"))
+                                .isPresent();
+                assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "HR")).isEmpty();
+                assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(101L, "HR")).isEmpty();
+                assertThat(conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 202L, "EMPLOYEE"))
+                                .isEmpty();
+                assertThat(conversationRepository.findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(202L, "EMPLOYEE"))
+                                .isEmpty();
+                assertThat(chatMessageRepository
+                                .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 202L))
+                                .isEmpty();
 
-        assertThat(conversationRepository.findById(conv.getId())).isEmpty();
-        assertThat(chatMessageRepository.findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 101L)).isEmpty();
-    }
+                // Owner delete cascades to messages
+                Conversation owned = conversationRepository.findByIdAndUserIdAndUserRole(conv.getId(), 101L, "EMPLOYEE")
+                                .orElseThrow();
+                conversationRepository.delete(owned);
+                entityManager.flush();
+                entityManager.clear();
+
+                assertThat(conversationRepository.findById(conv.getId())).isEmpty();
+                assertThat(chatMessageRepository
+                                .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conv.getId(), 101L))
+                                .isEmpty();
+        }
 }

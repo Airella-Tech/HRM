@@ -35,12 +35,11 @@ class ChatbotApplicationTests {
         assertThat(port).isPositive();
         assertThat(environment.getProperty("spring.application.name")).isEqualTo("chatbot-service");
         assertThat(environment.getProperty("spring.ai.google.genai.chat.options.model"))
-                .isEqualTo("gemini-2.5-flash");
+                .isEqualTo("gemini-3.5-flash");
 
         ResponseEntity<String> health = restTemplate.getForEntity(
                 "http://localhost:" + port + "/actuator/health",
-                String.class
-        );
+                String.class);
         assertThat(health.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(health.getBody()).contains("\"status\":\"UP\"");
     }
