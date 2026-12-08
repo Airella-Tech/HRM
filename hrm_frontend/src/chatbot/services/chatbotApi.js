@@ -122,6 +122,7 @@ const mapMessage = (message) => {
     type: mappedType,
     content: message.text || "",
     timestamp: message.timestamp || new Date().toISOString(),
+        confirmationId: message.confirmationId || null,
   };
 
   if (mappedType === "table") {
@@ -231,12 +232,18 @@ export const chatbotApi = {
   },
 
   // The current backend does not provide an action execution endpoint.
-  async confirmAction() {
-    return {
-      success: false,
-      message:
-        "Action execution is not available yet. The chatbot backend must implement the confirmation and HRM action endpoints first.",
-    };
+    // Confirm or cancel an action the assistant proposed.
+  async confirmAction(confirmationId, confirmed, conversationId = null, activeArea = "employee") {
+    const data = await request(
+      "/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({ conversationId, confirmationId, confirmed }),
+      },
+      activeArea
+    );
+
+    return mapMessage({ ...data, sender: "ASSISTANT" });
   },
 };
 
