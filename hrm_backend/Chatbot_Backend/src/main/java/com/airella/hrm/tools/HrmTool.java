@@ -10,4 +10,17 @@ public interface HrmTool {
     RiskLevel risk();
     Set<String> allowedRoles();    // ADMIN, HR_MANAGER, EMPLOYEE
     ToolResult execute(UserContext user, Map<String, Object> args);
+
+    /** JSON schema of the arguments the AI may pass. Default: no arguments. */
+    default String inputSchema() {
+        return "{\"type\":\"object\",\"properties\":{}}";
+    }
+        /** For ACTION tools: throw IllegalArgumentException if the arguments are not acceptable. */
+    default void validateArgs(Map<String, Object> args) {
+    }
+
+    /** For ACTION tools: the plain sentence shown to the user before they confirm. */
+    default String confirmationSummary(UserContext user, Map<String, Object> args) {
+        return "Do you want to run " + name() + "?";
+    }
 }

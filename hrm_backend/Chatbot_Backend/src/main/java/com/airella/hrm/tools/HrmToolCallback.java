@@ -1,0 +1,98 @@
+package com.airella.hrm.tools;
+
+import com.airella.hrm.security.UserContext;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.LinkedHashMap;
+
+import java.util.Map;
+
+/** Exposes one HrmTool to the AI, bound to the current user. Created per request. */
+public class HrmToolCallback implements ToolCallback {
+        private static final int MAX_TOOL_CALLS_PER_MESSAGE = 5;
+    private static final int MAX_TOOL_INPUT_LENGTH = 2000;
+
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+
+    private final HrmTool tool;
+    private final UserContext user;
+    private final ToolExecutor executor;
+    private final ToolRunLog runLog;
+    private final ObjectMapper objectMapper;
+
+    public HrmToolCallback(HrmTool tool, UserContext user, ToolExecutor executor,
+                           ToolRunLog runLog, ObjectMapper objectMapper) {
+        this.tool = tool;
+        this.user = user;
+        this.executor = executor;
+        this.runLog = runLog;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return ToolDefinition.builder()
+                .name(tool.name())
+                .description(tool.description())
+                .inputSchema(tool.inputSchema())
+                .build();
+    }
+
+        @Override
+    public String call(String toolInput) {
+        if (runLog.nextCall() > MAX_TOOL_CALLS_PER_MESSAGE) {
+            return "{\"result\":\"Too many tool calls for one message. "
+                    + "Stop and answer the user with what you already have.\"}";
+        }
+        Map<String, Object> args = parseArgs(toolInput);
+        ToolResult result = tool.risk() == RiskLevel.ACTION
+                ? executor.prepareAction(user, tool, args, runLog)
+                : executor.run(user, tool, args);
+        runLog.add(result);
+        return forModel(result);
+    }
+
+    @Override
+    public String call(String toolInput, ToolContext toolContext) {
+        return call(toolInput);
+    }
+
+    private Map<String, Object> parseArgs(String toolInput) {
+                if (toolInput == null || toolInput.isBlank() || toolInput.length() > MAX_TOOL_INPUT_LENGTH) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(toolInput, MAP_TYPE);
+        } catch (Exception ex) {
+            return Map.of();
+        }
+    }
+
+
+            /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
+    private String forModel(ToolResult result) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (result.needsConfirmation()) {
+            out.put("result", "The user has been asked to confirm: " + result.text()
+                    + " NOTHING has been changed yet. Tell the user to press Confirm or Cancel. "
+                    + "Never say it is done.");
+        } else {
+            out.put("result", result.text() == null ? "" : result.text());
+            if (result.table() != null) {
+                out.put("columns", result.table().columns());
+                out.put("rows", result.table().rows());
+                out.put("note", "The full table is shown to the user automatically. "
+                        + "Do not repeat every row; summarise briefly.");
+            }
+        }
+        try {
+            return objectMapper.writeValueAsString(out);
+        } catch (JsonProcessingException ex) {
+            return "{\"result\":\"The tool finished.\"}";
+        }
+    }
+}
