@@ -57,6 +57,7 @@ graph TB
 - **Authentication**: JWT-based stateless auth with role-based access control (ADMIN, HR_MANAGER, EMPLOYEE)
 - **Audit Logging**: All actions are logged for compliance
 - **Notifications**: System notifications for leave approvals/rejections
+- **AI Chatbot**: Gemini-powered assistant per role (employee, HR, recruiter, admin) that reads HRM data and runs actions only after user confirmation, with a full audit log (see [Chatbot README](hrm_backend/Chatbot_Backend/README.md))
 
 ## Prerequisites
 
@@ -86,6 +87,7 @@ CREATE DATABASE hrm_db_admin;
 CREATE DATABASE hrm_db_employee;
 CREATE DATABASE hrm_db_hr;
 CREATE DATABASE hrm_db_user;
+CREATE DATABASE hrm_db_chatbot;
 ```
 
 ### 3. Start Backend Services
@@ -107,6 +109,9 @@ cd hrm_backend/HR_Backend
 cd hrm_backend/User_Backend
 ./gradlew bootRun
 ```
+# Chatbot Service (Port 5009) — needs GEMINI_API_KEY in hrm_backend/.env
+cd hrm_backend/Chatbot_Backend
+./gradlew bootRun
 
 ### 4. Start Frontend
 
@@ -144,6 +149,7 @@ HRM/
 │   │       └── service/        # Business logic services
 │   ├── HR_Backend/             # HR management service
 │   └── User_Backend/           # Legacy auth service
+│   └── Chatbot_Backend/        # AI chatbot service (Gemini + HRM tools)
 ├── hrm_frontend/
 │   ├── .env                    # Frontend env vars
 │   └── src/
@@ -167,6 +173,7 @@ See [`.env.example`](hrm_backend/.env.example) for a full list. Key variables:
 | `EMPLOYEE_DB_PASSWORD`   | Employee DB password           | —                  |
 | `JWT_SECRET`             | JWT signing secret (min 256b)  | —                  |
 | `CORS_ALLOWED_ORIGINS`   | Allowed CORS origins           | `http://localhost:5173` |
+| `GEMINI_API_KEY`         | Google Gemini key (chatbot)    | —                  |
 
 ## API Documentation
 
