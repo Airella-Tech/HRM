@@ -78,12 +78,13 @@ class HrmToolCallbackTest {
             }
 
 
-        @Override
-        public ToolResult execute(UserContext user, Map<String, Object> args) {
-            if (toThrow != null) {
-                throw toThrow;
+            @Override
+            public ToolResult execute(UserContext user, Map<String, Object> args) {
+                if (toThrow != null) {
+                    throw toThrow;
+                }
+                return result;
             }
-        }
     }
 
 

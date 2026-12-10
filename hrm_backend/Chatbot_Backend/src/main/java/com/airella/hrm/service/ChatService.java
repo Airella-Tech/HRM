@@ -36,9 +36,12 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -78,7 +81,7 @@ public class ChatService {
         this.toolExecutor = toolExecutor;
     }
 
-       @Transactional
+    @Transactional
     public ChatMessageResponse sendMessage(
             UserContext user,
             String activeArea,
@@ -97,7 +100,8 @@ public class ChatService {
                 : loadContextMessages(conversation.getId(), userId);
 
         ToolRunLog runLog = new ToolRunLog();
-        String aiReply = callGemini(user, contextMessages, promptText, runLog);
+        // Tools are chosen by the area the user is working in (Employee / HR / Admin), not only by the JWT role.
+        String aiReply = callGemini(asArea(user, userRole), contextMessages, promptText, runLog);
 
         // What the user sees: a confirmation card, a real table from a tool, or the AI's text.
         ChatResponseType responseType = ChatResponseType.INFORMATION;
@@ -313,6 +317,7 @@ public class ChatService {
 
         try {
             ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
+                    .system(chatClientConfig.getSystemPrompt() + todayLine())
                     .messages(contextMessages)
                     .user(promptText);
 
@@ -334,6 +339,31 @@ public class ChatService {
             log.error("Gemini invocation failed: {}", ex.getMessage());
             throw new GeminiServiceException("Failed to obtain response from Gemini.", ex);
         }
+    }
+
+    /** The AI must know today's date to turn "next Monday" into a real date. */
+    private static String todayLine() {
+        LocalDate today = LocalDate.now();
+        return "\n\nToday's date is " + today + " ("
+                + today.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ").";
+    }
+
+    /**
+     * The same user, with the role of the area they are working in. The area was already
+     * verified against the JWT by ActiveAreaAuthorizationService, so this never grants more
+     * than the user has. The real JWT is still what is sent to the HRM services.
+     */
+    static UserContext asArea(UserContext user, String area) {
+        if (user == null || area == null) {
+            return user;
+        }
+        String role = switch (area) {
+            case "EMPLOYEE" -> "EMPLOYEE";
+            case "HR" -> "HR_MANAGER";
+            case "ADMIN" -> "ADMIN";
+            default -> user.role();
+        };
+        return new UserContext(user.jwt(), user.userId(), user.email(), role);
     }
 
     private List<ToolCallback> buildToolCallbacks(UserContext user, ToolRunLog runLog) {

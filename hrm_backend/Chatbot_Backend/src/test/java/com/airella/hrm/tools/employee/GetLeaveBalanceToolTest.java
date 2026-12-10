@@ -147,11 +147,16 @@ class GetLeaveBalanceToolTest {
 
         @Test
         void rejectsUnauthorizedRoleWithoutCallingEmployeeBackend() {
-                assertThatThrownBy(() -> tool.execute(hrUser, Map.of()))
-                                .isInstanceOf(ToolDeniedException.class);
-                assertThatThrownBy(() -> tool.execute(null, Map.of()))
-                                .isInstanceOf(ToolDeniedException.class);
+                // Role enforcement is central (ToolRegistry + ToolPermissionService via ToolExecutor),
+                // not inside the tool, so it is tested through the executor.
+                ToolExecutor executor = new ToolExecutor(
+                        new ToolPermissionService(), auditService, pendingActionRepository, mapper);
 
+                ToolResult result = executor.run(hrUser, tool, Map.of());
+
+                assertThat(result.text()).isEqualTo("You don't have permission to use 'get_leave_balance'.");
+                verify(auditService).record(eq(hrUser), eq("get_leave_balance"), any(),
+                        eq(AuditLog.Outcome.DENIED), any());
                 verifyNoInteractions(api);
         }
 

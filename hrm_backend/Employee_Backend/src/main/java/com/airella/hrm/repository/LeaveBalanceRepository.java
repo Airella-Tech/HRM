@@ -11,4 +11,7 @@ import java.util.Optional;
 public interface LeaveBalanceRepository extends JpaRepository<LeaveBalance, Long> {
     Optional<LeaveBalance> findByUserIdAndLeaveTypeIdAndYear(Long userId, Long leaveTypeId, Integer year);
     List<LeaveBalance> findByUserIdAndYear(Long userId, Integer year);
+
+    /** Every row for the key, oldest first. Used so that duplicate rows can never break a lookup. */
+    List<LeaveBalance> findAllByUserIdAndLeaveTypeIdAndYearOrderByIdAsc(Long userId, Long leaveTypeId, Integer year);
 }
