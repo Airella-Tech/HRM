@@ -137,6 +137,23 @@ const mapMessage = (message) => {
     mappedMessage.url = message.link.path || "";
   }
 
+  // Any other reply (text, table) can also carry a link to an HRM page.
+  if (mappedType !== "link" && message.link?.path) {
+    mappedMessage.linkLabel = message.link.label || "Open page";
+    mappedMessage.linkPath = message.link.path;
+  }
+
+  // A confirmation card can only be answered while the backend still holds
+  // its pending action. The id is only sent with a live reply; messages
+  // loaded from history have no id, so their buttons are not shown.
+  if (mappedType === "confirmation") {
+    if (message.confirmationId) {
+      mappedMessage.confirmationId = message.confirmationId;
+    } else {
+      mappedMessage.confirmationStatus = "inactive";
+    }
+  }
+
   return mappedMessage;
 };
 
@@ -230,12 +247,36 @@ export const chatbotApi = {
     return createWelcomeMessage(role).content;
   },
 
-  // The current backend does not provide an action execution endpoint.
-  async confirmAction() {
+  // Confirm or cancel an action the backend is waiting on.
+  // POST /api/chat/confirm  { conversationId, confirmationId, confirmed }
+  // The confirmationId always comes from the backend reply; it is never made up here.
+  async confirmAction(
+    { conversationId = null, confirmationId, confirmed },
+    activeArea = "employee"
+  ) {
+    if (!confirmationId) {
+      throw new Error("This request can no longer be confirmed. Please ask again.");
+    }
+
+    const data = await request(
+      "/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          conversationId,
+          confirmationId,
+          confirmed: Boolean(confirmed),
+        }),
+      },
+      activeArea
+    );
+
     return {
-      success: false,
-      message:
-        "Action execution is not available yet. The chatbot backend must implement the confirmation and HRM action endpoints first.",
+      ...mapMessage({
+        ...data,
+        sender: "ASSISTANT",
+      }),
+      conversationId: data.conversationId,
     };
   },
 };

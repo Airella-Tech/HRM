@@ -292,39 +292,83 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-  // The backend does not currently execute confirmed HRM actions.
-  const handleConfirm = async () => {
-    if (isLoading) return;
-
-    const result = await chatbotApi.confirmAction();
-
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-confirmation`,
-        sender: "assistant",
-        type: "text",
-        content: result.message,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+  // Update one message in place (used to show a confirmation card's state).
+  const updateMessage = (messageId, changes) => {
+    setMessages((previous) =>
+      previous.map((item) =>
+        item.id === messageId ? { ...item, ...changes } : item
+      )
+    );
   };
 
-  // Cancellation is currently displayed locally.
-  const handleCancel = async () => {
-    if (isLoading) return;
+  // Send the user's Yes / No for a confirmation card to the backend.
+  // The backend runs the action only for Yes, only once, and only for its owner.
+  const resolveConfirmation = async (message, confirmed) => {
+    if (!message || isLoading) return;
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-cancel`,
-        sender: "assistant",
-        type: "text",
-        content: "Action cancelled.",
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    const status = message.confirmationStatus || "pending";
+
+    if (status !== "pending" || !message.confirmationId) return;
+
+    const requestVersion = requestVersionRef.current;
+
+    updateMessage(message.id, { confirmationStatus: "processing" });
+    setIsLoading(true);
+
+    try {
+      const response = await chatbotApi.confirmAction(
+        {
+          conversationId: message.conversationId || activeConversationId,
+          confirmationId: message.confirmationId,
+          confirmed,
+        },
+        role
+      );
+
+      if (!isCurrentRequest(requestVersion)) return;
+
+      updateMessage(message.id, {
+        confirmationStatus:
+          response.type === "error"
+            ? "failed"
+            : confirmed
+              ? "confirmed"
+              : "cancelled",
+      });
+
+      // Show exactly what the backend answered.
+      setMessages((previous) => [...previous, response]);
+
+      await refreshConversations(requestVersion);
+    } catch (error) {
+      if (!isCurrentRequest(requestVersion)) return;
+
+      console.error("Chatbot confirmation error:", error);
+
+      // The request may not have reached the backend, so allow another try.
+      // If it did, the backend answers "already handled" and nothing runs twice.
+      updateMessage(message.id, { confirmationStatus: "pending" });
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-confirmation-error`,
+          sender: "assistant",
+          type: "error",
+          content: error.message || "Sorry, something went wrong.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      if (isCurrentRequest(requestVersion)) {
+        setIsLoading(false);
+      }
+    }
   };
+
+  const handleConfirm = (message) => resolveConfirmation(message, true);
+
+  const handleCancel = (message) => resolveConfirmation(message, false);
 
   return (
     <>
