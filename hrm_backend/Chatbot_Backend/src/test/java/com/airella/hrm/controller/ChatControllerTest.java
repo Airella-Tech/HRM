@@ -31,6 +31,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import com.airella.hrm.security.InputGuard;
 
 import java.net.SocketTimeoutException;
 import java.time.Instant;
@@ -68,6 +69,9 @@ class ChatControllerTest {
 
             @MockitoBean
     private ConfirmationService confirmationService;
+    
+        @MockitoBean
+    private InputGuard inputGuard;
 
         @Value("${jwt.secret}")
         private String jwtSecret;

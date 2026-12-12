@@ -45,4 +45,10 @@ public class ToolRunLog {
     public String pendingSummary() {
         return pendingSummary;
     }
+        private int calls;
+
+    /** Counts tool calls in this message; used to stop runaway tool loops. */
+    public int nextCall() {
+        return ++calls;
+    }
 }

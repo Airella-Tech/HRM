@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,50 +42,50 @@ class HrmToolCallbackTest {
     private ToolRunLog runLog;
 
 
-        private static class StubTool implements HrmTool {
-            private final RiskLevel risk;
-            private final Set<String> roles;
-            private final ToolResult result;
-            private final RuntimeException toThrow;
+    private static class StubTool implements HrmTool {
+        private final RiskLevel risk;
+        private final Set<String> roles;
+        private final ToolResult result;
+        private final RuntimeException toThrow;
 
-            StubTool(RiskLevel risk, Set<String> roles, ToolResult result, RuntimeException toThrow) {
-                this.risk = risk;
-                this.roles = roles;
-                this.result = result;
-                this.toThrow = toThrow;
+        StubTool(RiskLevel risk, Set<String> roles, ToolResult result, RuntimeException toThrow) {
+            this.risk = risk;
+            this.roles = roles;
+            this.result = result;
+            this.toThrow = toThrow;
+        }
+
+
+        @Override
+        public String name() {
+            return "fake_tool";
+        }
+
+        @Override
+        public String description() {
+            return "fake";
+        }
+
+
+        @Override
+        public RiskLevel risk() {
+            return risk;
+        }
+
+
+        @Override
+        public Set<String> allowedRoles() {
+            return roles;
+        }
+
+
+        @Override
+        public ToolResult execute(UserContext user, Map<String, Object> args) {
+            if (toThrow != null) {
+                throw toThrow;
             }
-
-
-            @Override
-            public String name() {
-                return "fake_tool";
-            }
-
-            @Override
-            public String description() {
-                return "fake";
-            }
-
-
-            @Override
-            public RiskLevel risk() {
-                return risk;
-            }
-
-
-            @Override
-            public Set<String> allowedRoles() {
-                return roles;
-            }
-
-
-            @Override
-            public ToolResult execute(UserContext user, Map<String, Object> args) {
-                if (toThrow != null) {
-                    throw toThrow;
-                }
-                return result;
-            }
+            return result;
+        }
     }
 
 
@@ -152,7 +153,7 @@ class HrmToolCallbackTest {
         String output = mockedCallback(actionTool, hr).call("{\"leaveId\":11}");
 
 
-    verify(executor).prepareAction(eq(hr), eq(actionTool), any(), eq(runLog));
+        verify(executor).prepareAction(eq(hr), eq(actionTool), any(), eq(runLog));
         Map<String, Object> parsed = parseLikeGoogleGenAi(output);
         assertThat((String) parsed.get("result"))
                 .contains("Approve leave #11 for Kasun")
@@ -168,7 +169,7 @@ class HrmToolCallbackTest {
         String output = mockedCallback(tool, hr).call("not json at all");
 
 
-    assertThat(mapper.readTree(output).get("result").asText()).isEqualTo("ok");
+        assertThat(mapper.readTree(output).get("result").asText()).isEqualTo("ok");
     }
 
 
@@ -185,9 +186,9 @@ class HrmToolCallbackTest {
         assertThat(nullTextParsed.get("result")).isEqualTo("");
 
 
-    Map<String, Object> nullResultParsed = parseLikeGoogleGenAi(callback.forModel(null));
+        Map<String, Object> nullResultParsed = parseLikeGoogleGenAi(callback.forModel(null));
 
-    assertThat(nullResultParsed.get("result")).isEqualTo("");
+        assertThat(nullResultParsed.get("result")).isEqualTo("");
     }
 
 
@@ -204,7 +205,7 @@ class HrmToolCallbackTest {
         Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
 
 
-    assertThat((String) parsed.get("result"))
+        assertThat((String) parsed.get("result"))
                 .contains("couldn't complete that right now")
                 .doesNotContain("connection refused");
     }
@@ -224,7 +225,22 @@ class HrmToolCallbackTest {
         Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
 
 
-    assertThat((String) parsed.get("result"))
+        assertThat((String) parsed.get("result"))
                 .contains("could not be serialized");
+    }
+
+    @Test
+    void stopsAfterTooManyToolCallsInOneMessage() throws Exception {
+        HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("ok"), null);
+        when(executor.run(any(), any(), any())).thenReturn(ToolResult.text("ok"));
+        HrmToolCallback callback = mockedCallback(tool, hr);
+
+        for (int i = 0; i < 5; i++) {
+            callback.call("{}");
+        }
+        String sixth = callback.call("{}");
+
+        assertThat(mapper.readTree(sixth).get("result").asText()).contains("Too many tool calls");
+        verify(executor, times(5)).run(any(), any(), any());
     }
 }
