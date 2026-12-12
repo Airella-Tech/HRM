@@ -9,6 +9,7 @@ env:
 spring:
   application:
     name: chatbot-service
+    
 
   # ── PostgreSQL Database ──────────────────
   datasource:
@@ -40,7 +41,7 @@ spring:
         api-key: ${GEMINI_API_KEY:}
         chat:
           options:
-            model: ${GEMINI_MODEL:gemini-2.5-flash}
+            model: ${GEMINI_MODEL:gemini-3.5-flash}
 
             # ── JWT (must be the same secret as the other services) ──
 jwt:
@@ -77,3 +78,6 @@ logging:
     org.springframework.security: INFO
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+chat:
+  rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20} 
