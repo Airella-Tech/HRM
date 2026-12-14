@@ -145,13 +145,17 @@ const mapMessage = (message) => {
   // A confirmation card can only be answered while the backend still holds
   // its pending action. The id is only sent with a live reply; messages
   // loaded from history have no id, so their buttons are not shown.
-  if (mappedType === "confirmation") {
-    if (message.confirmationId) {
-      mappedMessage.confirmationId = message.confirmationId;
-    } else {
-      mappedMessage.confirmationStatus = "inactive";
-    }
+if (mappedType === "confirmation") {
+  if (message.pendingActionId) {
+    mappedMessage.pendingActionId = message.pendingActionId;
+    mappedMessage.confirmationStatus = "pending";
+  } else if (message.confirmationId) {
+    mappedMessage.confirmationId = message.confirmationId;
+    mappedMessage.confirmationStatus = "pending";
+  } else {
+    mappedMessage.confirmationStatus = "inactive";
   }
+}
 
   return mappedMessage;
 };

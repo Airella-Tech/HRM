@@ -303,8 +303,8 @@ function ChatWidget({ role = "employee" }) {
   };
 
   // Handle confirmation cards from both chatbot implementations.
-  const handleConfirm = async (message) => {
-    if (isLoading || !message) return;
+const handleConfirm = async (message) => {
+    if (isLoading || !message?.pendingActionId) return;
 
     const requestVersion = requestVersionRef.current;
 
