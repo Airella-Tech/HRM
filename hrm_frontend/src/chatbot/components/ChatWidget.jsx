@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
 
@@ -48,7 +47,7 @@ function ChatWidget({ role = "employee" }) {
     (requestVersion) =>
       requestVersionRef.current === requestVersion &&
       currentRoleRef.current === role,
-    [role]
+    [role],
   );
 
   // Refresh conversations only for the currently selected area.
@@ -62,7 +61,7 @@ function ChatWidget({ role = "employee" }) {
 
       return history;
     },
-    [role, isCurrentRequest]
+    [role, isCurrentRequest],
   );
 
   // Start a new empty conversation.
@@ -96,7 +95,7 @@ function ChatWidget({ role = "employee" }) {
     try {
       const conversation = await chatbotApi.getConversation(
         conversationId,
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -129,7 +128,7 @@ function ChatWidget({ role = "employee" }) {
         if (history.length > 0) {
           const conversation = await chatbotApi.getConversation(
             history[0].id,
-            role
+            role,
           );
 
           if (!isCurrentRequest(requestVersion)) return;
@@ -193,7 +192,7 @@ function ChatWidget({ role = "employee" }) {
         if (history.length > 0) {
           const latestConversation = await chatbotApi.getConversation(
             history[0].id,
-            role
+            role,
           );
 
           if (!isActive()) return;
@@ -257,7 +256,7 @@ function ChatWidget({ role = "employee" }) {
       const response = await chatbotApi.sendMessage(
         message,
         activeConversationId,
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -292,30 +291,28 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-
   // Update one message in place.
   const updateMessage = (messageId, changes) => {
     setMessages((previous) =>
       previous.map((item) =>
-        item.id === messageId ? { ...item, ...changes } : item
-      )
+        item.id === messageId ? { ...item, ...changes } : item,
+      ),
     );
   };
 
   // Handle confirmation cards from both chatbot implementations.
-const handleConfirm = async (message) => {
-    if (isLoading || !message?.pendingActionId) return;
-
+  const handleConfirm = async (message) => {
+    if (isLoading || !message) return;
     const requestVersion = requestVersionRef.current;
 
     // Recruitment pending-action confirmation.
-    if (message.pendingActionId) {
+    if (message.pendingActionId && role === "recruiter") {
       setIsLoading(true);
 
       try {
         const result = await chatbotApi.confirmAction(
           { pendingActionId: message.pendingActionId },
-          role
+          role,
         );
 
         if (!isCurrentRequest(requestVersion)) return;
@@ -366,14 +363,19 @@ const handleConfirm = async (message) => {
     }
 
     // Employee / HR / Admin confirmation-card flow.
-    if (!message.confirmationId) return;
+    if (!(message.confirmationId || message.pendingActionId)) return;
 
     await resolveConfirmation(message, true);
   };
 
   // Handle Yes / No confirmation cards.
   const resolveConfirmation = async (message, confirmed) => {
-    if (!message || isLoading || !message.confirmationId) return;
+    if (
+      !message ||
+      isLoading ||
+      !(message.confirmationId || message.pendingActionId)
+    )
+      return;
 
     const status = message.confirmationStatus || "pending";
 
@@ -391,10 +393,10 @@ const handleConfirm = async (message) => {
       const response = await chatbotApi.confirmAction(
         {
           conversationId: message.conversationId || activeConversationId,
-          confirmationId: message.confirmationId,
+          confirmationId: message.confirmationId || message.pendingActionId,
           confirmed,
         },
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -448,7 +450,10 @@ const handleConfirm = async (message) => {
 
     // Employee / HR / Admin confirmation cards use the same
     // confirmation endpoint with confirmed=false.
-    if (message.confirmationId) {
+    if (
+      role !== "recruiter" &&
+      (message.confirmationId || message.pendingActionId)
+    ) {
       await resolveConfirmation(message, false);
       return;
     }
@@ -460,7 +465,7 @@ const handleConfirm = async (message) => {
     try {
       const result = await chatbotApi.cancelAction(
         message.pendingActionId,
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -477,10 +482,7 @@ const handleConfirm = async (message) => {
           id: `${Date.now()}-cancel`,
           sender: "assistant",
           type: "text",
-          content:
-            result?.message ||
-            result?.text ||
-            "Action cancelled.",
+          content: result?.message || result?.text || "Action cancelled.",
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -507,8 +509,6 @@ const handleConfirm = async (message) => {
       }
     }
   };
-
-
 
   return (
     <>
