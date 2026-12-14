@@ -136,6 +136,23 @@ const mapMessage = (message) => {
     mappedMessage.url = message.link.path || "";
   }
 
+  // Any other reply (text, table) can also carry a link to an HRM page.
+  if (mappedType !== "link" && message.link?.path) {
+    mappedMessage.linkLabel = message.link.label || "Open page";
+    mappedMessage.linkPath = message.link.path;
+  }
+
+  // A confirmation card can only be answered while the backend still holds
+  // its pending action. The id is only sent with a live reply; messages
+  // loaded from history have no id, so their buttons are not shown.
+  if (mappedType === "confirmation") {
+    if (message.confirmationId) {
+      mappedMessage.confirmationId = message.confirmationId;
+    } else {
+      mappedMessage.confirmationStatus = "inactive";
+    }
+  }
+
   return mappedMessage;
 };
 
@@ -229,25 +246,58 @@ export const chatbotApi = {
     return createWelcomeMessage(role).content;
   },
 
-  // Confirm a pending action through the backend.
-  async confirmAction(pendingActionId, activeArea = "recruiter") {
-    if (!pendingActionId) {
-      throw new Error("Pending action ID is required.");
+
+  // Confirm an action through the backend.
+  async confirmAction(
+    {
+      pendingActionId = null,
+      conversationId = null,
+      confirmationId = null,
+      confirmed = true,
+    },
+    activeArea = "employee"
+  ) {
+    // Recruitment pending-action confirmation.
+    if (pendingActionId) {
+      return request(
+        "/actions/confirm",
+        {
+          method: "POST",
+          body: JSON.stringify({ pendingActionId }),
+        },
+        activeArea
+      );
     }
 
-    return request(
-      "/actions/confirm",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          pendingActionId,
+    // Employee, HR and Admin confirmation.
+    if (confirmationId) {
+      const data = await request(
+        "/confirm",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            conversationId,
+            confirmationId,
+            confirmed: Boolean(confirmed),
+          }),
+        },
+        activeArea
+      );
+
+      return {
+        ...mapMessage({
+          ...data,
+          sender: "ASSISTANT",
         }),
-      },
-      activeArea,
-    );
+        conversationId: data.conversationId,
+      };
+    }
+
+    throw new Error("Confirmation ID is required.");
   },
 
-  // Cancel a pending action through the backend.
+  
+  // Cancel a recruitment pending action.
   async cancelAction(pendingActionId, activeArea = "recruiter") {
     if (!pendingActionId) {
       throw new Error("Pending action ID is required.");
@@ -257,13 +307,14 @@ export const chatbotApi = {
       "/actions/cancel",
       {
         method: "POST",
-        body: JSON.stringify({
-          pendingActionId,
-        }),
+        body: JSON.stringify({ pendingActionId }),
       },
-      activeArea,
+      activeArea
     );
   },
 };
 
 export default chatbotApi;
+
+
+

@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -135,8 +136,7 @@ public class LeaveService {
         leave.setApprovedAt(LocalDateTime.now());
 
         int currentYear = LocalDate.now().getYear();
-        LeaveBalance balance = leaveBalanceRepository.findByUserIdAndLeaveTypeIdAndYear(
-                leave.getUserId(), leave.getLeaveTypeId(), currentYear)
+        LeaveBalance balance = findBalance(leave.getUserId(), leave.getLeaveTypeId(), currentYear)
                 .orElseThrow(() -> new ResourceNotFoundException("LeaveBalance not found"));
 
         balance.setUsedDays(balance.getUsedDays() + leave.getNumberOfDays());
@@ -251,8 +251,7 @@ public class LeaveService {
 
     /** The employee's balance for the year, created if missing, with its total set to HR's current assignment. */
     private LeaveBalance currentBalance(Employee employee, LeaveEntitlementDTO entitlement, int year) {
-        LeaveBalance balance = leaveBalanceRepository
-                .findByUserIdAndLeaveTypeIdAndYear(employee.getId(), entitlement.getLeaveTypeId(), year)
+        LeaveBalance balance = findBalance(employee.getId(), entitlement.getLeaveTypeId(), year)
                 .orElseGet(() -> {
                     LeaveBalance b = new LeaveBalance();
                     b.setUserId(employee.getId());
@@ -267,6 +266,22 @@ public class LeaveService {
         balance.setTotalDays(total);
         balance.setRemainingDays(total - balance.getUsedDays());
         return leaveBalanceRepository.save(balance);
+    }
+
+    /**
+     * The balance row for this employee, leave type and year. Older data can hold duplicate rows for the
+     * same key (created when several requests arrived at the same moment), and a single-result lookup then
+     * failed with HTTP 500. The oldest row is used every time, so reads and approvals always go to the
+     * same record. Nothing is deleted here.
+     */
+    private Optional<LeaveBalance> findBalance(Long userId, Long leaveTypeId, int year) {
+        List<LeaveBalance> rows = leaveBalanceRepository
+                .findAllByUserIdAndLeaveTypeIdAndYearOrderByIdAsc(userId, leaveTypeId, year);
+        if (rows.size() > 1) {
+            log.warn("{} duplicate leave_balances rows for user {}, leave type {}, year {}; using the oldest (id {})",
+                    rows.size(), userId, leaveTypeId, year, rows.get(0).getId());
+        }
+        return rows.stream().findFirst();
     }
 
     /** HR may only act on leave requests of their own company; any other reads as not found. */
