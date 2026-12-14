@@ -68,6 +68,7 @@ public class PendingActionService {
         PendingAction action = new PendingAction();
         action.setUserId(user.userId());
         action.setActiveArea("RECRUITER");
+        action.setUserRole(user.role());
         action.setActionType(actionType);
         action.setPayloadJson(serializePayload(payload));
         action.setSummary(summary);
@@ -115,7 +116,8 @@ public class PendingActionService {
             );
         }
 
-        if (!Instant.now().isBefore(action.getExpiresAt())) {
+        if (action.getExpiresAt() == null
+                || !Instant.now().isBefore(action.getExpiresAt())) {
             action.setStatus(PendingActionStatus.EXPIRED);
             return null;
         }

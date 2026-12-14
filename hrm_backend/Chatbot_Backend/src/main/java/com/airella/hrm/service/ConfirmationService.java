@@ -1,3 +1,4 @@
+
 package com.airella.hrm.service;
 
 import com.airella.hrm.dto.ChatResponseType;
@@ -7,6 +8,7 @@ import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.entity.AuditLog;
 import com.airella.hrm.entity.ChatMessage;
 import com.airella.hrm.entity.PendingAction;
+import com.airella.hrm.entity.PendingActionStatus;
 import com.airella.hrm.repository.ChatMessageRepository;
 import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.repository.PendingActionRepository;
@@ -25,11 +27,11 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
-/** Runs (or cancels) an action the user confirmed. Each pending action works once, for its owner only. */
 @Service
 public class ConfirmationService {
 
-    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final TypeReference<Map<String, Object>> MAP_TYPE =
+            new TypeReference<>() {};
 
     private final PendingActionRepository pendingActionRepository;
     private final ToolRegistry toolRegistry;
@@ -39,13 +41,15 @@ public class ConfirmationService {
     private final ChatMessageRepository chatMessageRepository;
     private final ObjectMapper objectMapper;
 
-    public ConfirmationService(PendingActionRepository pendingActionRepository,
-                               ToolRegistry toolRegistry,
-                               ToolExecutor toolExecutor,
-                               AuditService auditService,
-                               ConversationRepository conversationRepository,
-                               ChatMessageRepository chatMessageRepository,
-                               ObjectMapper objectMapper) {
+    public ConfirmationService(
+            PendingActionRepository pendingActionRepository,
+            ToolRegistry toolRegistry,
+            ToolExecutor toolExecutor,
+            AuditService auditService,
+            ConversationRepository conversationRepository,
+            ChatMessageRepository chatMessageRepository,
+            ObjectMapper objectMapper
+    ) {
         this.pendingActionRepository = pendingActionRepository;
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
@@ -55,84 +59,190 @@ public class ConfirmationService {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * Executes or cancels an employee ACTION tool after user confirmation.
+     * Each pending action can only be resolved once by its owner.
+     */
     @Transactional
-    public ChatMessageResponse resolve(UserContext user, String activeArea, ConfirmActionRequest request) {
+    public ChatMessageResponse resolve(
+            UserContext user,
+            String activeArea,
+            ConfirmActionRequest request
+    ) {
         UUID conversationId = request.conversationId();
 
         PendingAction pending = pendingActionRepository
-                .findByIdAndUserId(request.confirmationId(), user.userId())
+                .findOwnedActionForUpdate(
+                        request.confirmationId(),
+                        user.userId(),
+                        activeArea.trim().toUpperCase(java.util.Locale.ROOT)
+                )
                 .orElse(null);
-        if (pending == null) {
-            return error(conversationId, "I couldn't find that request. It may have expired.");
-        }
 
+// Recruitment actions must use /actions/confirm and /actions/cancel.
+        if (pending.getToolName() == null
+                || pending.getToolName().isBlank()
+                || pending.getActionType() != null) {
+
+            return error(
+                    conversationId,
+                    "This confirmation is not available through this endpoint."
+            );
+        }
         Instant now = Instant.now();
-        if (now.isAfter(pending.getExpiresAt())) {
+
+        if (pending.getExpiresAt() == null
+                || now.isAfter(pending.getExpiresAt())) {
+
             pendingActionRepository.transition(
-                    pending.getId(), PendingAction.Status.PENDING, PendingAction.Status.EXPIRED, now);
-            return error(conversationId, "This request has expired. Please ask me again.");
+                    pending.getId(),
+                    PendingActionStatus.PENDING,
+                    PendingActionStatus.EXPIRED,
+                    now
+            );
+
+            return error(
+                    conversationId,
+                    "This request has expired. Please ask me again."
+            );
         }
 
         boolean confirmed = Boolean.TRUE.equals(request.confirmed());
-        PendingAction.Status target = confirmed
-                ? PendingAction.Status.CONFIRMED
-                : PendingAction.Status.CANCELLED;
+
+        PendingActionStatus target = confirmed
+                ? PendingActionStatus.CONFIRMED
+                : PendingActionStatus.CANCELLED;
+
         if (pendingActionRepository.transition(
-                pending.getId(), PendingAction.Status.PENDING, target, now) == 0) {
-            return error(conversationId, "That request was already handled.");
+                pending.getId(),
+                PendingActionStatus.PENDING,
+                target,
+                now
+        ) == 0) {
+            return error(
+                    conversationId,
+                    "That request was already handled."
+            );
         }
 
-        Map<String, Object> args = parseArgs(pending.getArgumentsJson());
+        Map<String, Object> args =
+                parseArgs(pending.getArgumentsJson());
+
         String toolName = pending.getToolName();
 
         if (!confirmed) {
-            auditService.record(user, toolName, args, AuditLog.Outcome.CANCELLED, null);
-            return reply(user, activeArea, conversationId, "Okay, I cancelled that. Nothing was changed.");
+            auditService.record(
+                    user,
+                    toolName,
+                    args,
+                    AuditLog.Outcome.CANCELLED,
+                    null
+            );
+
+            return reply(
+                    user,
+                    activeArea,
+                    conversationId,
+                    "Okay, I cancelled that. Nothing was changed."
+            );
         }
 
         HrmTool tool = toolRegistry.find(toolName).orElse(null);
+
         if (tool == null) {
-            return error(conversationId, "That action is no longer available.");
+            return error(
+                    conversationId,
+                    "That action is no longer available."
+            );
         }
 
-        auditService.record(user, toolName, args, AuditLog.Outcome.CONFIRMED, pending.getSummary());
+        auditService.record(
+                user,
+                toolName,
+                args,
+                AuditLog.Outcome.CONFIRMED,
+                pending.getSummary()
+        );
+
         try {
             tool.validateArgs(args);
         } catch (IllegalArgumentException ex) {
-            return error(conversationId, "This can't be done: " + ex.getMessage());
+            return error(
+                    conversationId,
+                    "This can't be done: " + ex.getMessage()
+            );
         }
 
-        // Permission is checked again, and the call is audited, inside run().
-        // Same area-based role as when the tool was offered to the AI (see ChatService.asArea).
-        ToolResult result = toolExecutor.run(ChatService.asArea(user, activeArea), tool, args);
-        return reply(user, activeArea, conversationId, result.text());
+        // Permission is checked again inside ToolExecutor.
+        ToolResult result = toolExecutor.run(
+                user,
+                activeArea,
+                tool,
+                args
+        );
+
+        return reply(
+                user,
+                activeArea,
+                conversationId,
+                result != null && result.text() != null
+                        ? result.text()
+                        : "The action was processed."
+        );
     }
 
-    private ChatMessageResponse reply(UserContext user, String activeArea, UUID conversationId, String text) {
+    private ChatMessageResponse reply(
+            UserContext user,
+            String activeArea,
+            UUID conversationId,
+            String text
+    ) {
         if (conversationId != null && activeArea != null) {
             conversationRepository
-                    .findByIdAndUserIdAndUserRole(conversationId, user.userId(), activeArea)
+                    .findByIdAndUserIdAndUserRole(
+                            conversationId,
+                            user.userId(),
+                            activeArea
+                    )
                     .ifPresent(conversation -> {
-                        chatMessageRepository.save(new ChatMessage(
-                                conversation,
-                                ConversationHistoryResponse.MessageSender.ASSISTANT,
-                                ChatResponseType.INFORMATION,
-                                text));
+                        chatMessageRepository.save(
+                                new ChatMessage(
+                                        conversation,
+                                        ConversationHistoryResponse.MessageSender.ASSISTANT,
+                                        ChatResponseType.INFORMATION,
+                                        text
+                                )
+                        );
+
                         conversation.touch();
                         conversationRepository.save(conversation);
                     });
         }
-        return new ChatMessageResponse(conversationId, ChatResponseType.INFORMATION, text, null, null);
+
+        return new ChatMessageResponse(
+                conversationId,
+                ChatResponseType.INFORMATION,
+                text,
+                null,
+                null
+        );
     }
 
     private ChatMessageResponse error(UUID conversationId, String text) {
-        return new ChatMessageResponse(conversationId, ChatResponseType.ERROR, text, null, null);
+        return new ChatMessageResponse(
+                conversationId,
+                ChatResponseType.ERROR,
+                text,
+                null,
+                null
+        );
     }
 
     private Map<String, Object> parseArgs(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();
         }
+
         try {
             return objectMapper.readValue(json, MAP_TYPE);
         } catch (Exception ex) {

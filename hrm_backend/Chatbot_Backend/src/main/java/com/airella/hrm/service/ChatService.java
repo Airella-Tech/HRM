@@ -44,6 +44,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.time.ZoneId;
 
 /**
  * Common chatbot orchestration and conversation history service.
@@ -104,50 +105,36 @@ public class ChatService {
                 : loadContextMessages(conversation.getId(), userId);
 
         ToolRunLog runLog = new ToolRunLog();
+
+        // Execute Gemini once, using the user's verified active area.
         String aiReply = callGemini(
-                user,
+                asArea(user, userRole),
                 userRole,
                 contextMessages,
                 promptText,
                 runLog
         );
 
-        // A real pending action must take priority over ordinary AI text or tables.
+        // A real pending action takes priority over ordinary text or tables.
         ToolResult confirmationResult = runLog.lastConfirmation();
         ToolResult tableResult = confirmationResult == null
                 ? runLog.lastTable()
                 : null;
-        // Tools are chosen by the area the user is working in (Employee / HR / Admin), not only by the JWT role.
-        String aiReply = callGemini(asArea(user, userRole), contextMessages, promptText, runLog);
 
-        ChatResponseType responseType = confirmationResult != null
-                ? ChatResponseType.CONFIRMATION
-                : tableResult != null
-                ? ChatResponseType.TABLE
-                : ChatResponseType.INFORMATION;
+        ChatResponseType responseType;
+        String replyText;
+        UUID pendingActionId = null;
 
-        String replyText = confirmationResult != null
-                ? confirmationResult.text()
-                : tableResult != null
-                ? tableResult.text()
-                : aiReply;
-
-        UUID pendingActionId = confirmationResult != null
-                ? confirmationResult.pendingActionId()
-                : null;
-        // What the user sees: a confirmation card, a real table from a tool, or the AI's text.
-        ChatResponseType responseType = ChatResponseType.INFORMATION;
-        String replyText = aiReply;
-        ToolResult tableResult = runLog.lastTable();
-        UUID confirmationId = null;
-        if (runLog.hasPending()) {
+        if (confirmationResult != null) {
             responseType = ChatResponseType.CONFIRMATION;
-            replyText = runLog.pendingSummary();
-            confirmationId = runLog.pendingId();
-            tableResult = null;
+            replyText = confirmationResult.text();
+            pendingActionId = confirmationResult.pendingActionId();
         } else if (tableResult != null) {
             responseType = ChatResponseType.TABLE;
             replyText = tableResult.text();
+        } else {
+            responseType = ChatResponseType.INFORMATION;
+            replyText = aiReply;
         }
 
         if (isNewConversation) {
@@ -157,13 +144,17 @@ public class ChatService {
             conversationRepository.save(conversation);
         }
 
-        // Old confirmation cards must not come back as live buttons when history is reloaded.
-        ChatResponseType storedType = responseType == ChatResponseType.CONFIRMATION
-                ? ChatResponseType.INFORMATION
-                : responseType;
-        String storedText = responseType == ChatResponseType.CONFIRMATION
-                ? replyText + " (waiting for your confirmation)"
-                : replyText;
+        // Store confirmation messages as information so old buttons
+        // cannot be activated again when conversation history is loaded.
+        ChatResponseType storedType =
+                responseType == ChatResponseType.CONFIRMATION
+                        ? ChatResponseType.INFORMATION
+                        : responseType;
+
+        String storedText =
+                responseType == ChatResponseType.CONFIRMATION
+                        ? replyText + " (waiting for your confirmation)"
+                        : replyText;
 
         ChatMessage userMessage = new ChatMessage(
                 conversation,
@@ -171,14 +162,19 @@ public class ChatService {
                 null,
                 promptText
         );
+
         ChatMessage assistantMessage = new ChatMessage(
                 conversation,
                 ConversationHistoryResponse.MessageSender.ASSISTANT,
                 storedType,
                 storedText
         );
+
         if (tableResult != null) {
-            assistantMessage.setTableJson(serializeTable(tableResult.table()));
+            assistantMessage.setTableJson(
+                    serializeTable(tableResult.table())
+            );
+
             if (tableResult.link() != null) {
                 assistantMessage.setLinkLabel(tableResult.link().label());
                 assistantMessage.setLinkPath(tableResult.link().path());
@@ -188,15 +184,16 @@ public class ChatService {
         if (pendingActionId != null) {
             assistantMessage.setPendingActionId(pendingActionId);
         }
-        chatMessageRepository.saveAll(List.of(userMessage, assistantMessage));
+
+        chatMessageRepository.saveAll(
+                List.of(userMessage, assistantMessage)
+        );
 
         return new ChatMessageResponse(
                 conversation.getId(),
                 responseType,
                 replyText,
                 tableResult != null ? tableResult.table() : null,
-                tableResult != null ? tableResult.link() : null,
-                confirmationId
                 tableResult != null ? tableResult.link() : null,
                 confirmationResult != null,
                 pendingActionId
@@ -389,33 +386,6 @@ public class ChatService {
     ) {
         List<HrmTool> allowed = toolRegistry.toolsFor(user, activeArea);
 
-    /** The AI must know today's date to turn "next Monday" into a real date. */
-    private static String todayLine() {
-        LocalDate today = LocalDate.now();
-        return "\n\nToday's date is " + today + " ("
-                + today.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ").";
-    }
-
-    /**
-     * The same user, with the role of the area they are working in. The area was already
-     * verified against the JWT by ActiveAreaAuthorizationService, so this never grants more
-     * than the user has. The real JWT is still what is sent to the HRM services.
-     */
-    static UserContext asArea(UserContext user, String area) {
-        if (user == null || area == null) {
-            return user;
-        }
-        String role = switch (area) {
-            case "EMPLOYEE" -> "EMPLOYEE";
-            case "HR" -> "HR_MANAGER";
-            case "ADMIN" -> "ADMIN";
-            default -> user.role();
-        };
-        return new UserContext(user.jwt(), user.userId(), user.email(), role);
-    }
-
-    private List<ToolCallback> buildToolCallbacks(UserContext user, ToolRunLog runLog) {
-        List<HrmTool> allowed = toolRegistry.toolsFor(user);
         List<ToolCallback> callbacks = new ArrayList<>(allowed.size());
 
         for (HrmTool tool : allowed) {
@@ -433,6 +403,34 @@ public class ChatService {
 
         return callbacks;
     }
+
+    /**
+     * The same user, with the role of the area they are working in. The area was already
+     * verified against the JWT by ActiveAreaAuthorizationService, so this never grants more
+     * than the user has. The real JWT is still what is sent to the HRM services.
+     */
+    static UserContext asArea(UserContext user, String area) {
+        if (user == null || area == null) {
+            return user;
+        }
+
+        String role = switch (area.toUpperCase()) {
+            case "EMPLOYEE" -> "EMPLOYEE";
+            case "HR" -> "HR_MANAGER";
+            case "ADMIN" -> "ADMIN";
+            case "RECRUITER" -> "RECRUITER";
+            default -> user.role();
+        };
+
+        return new UserContext(
+                user.jwt(),
+                user.userId(),
+                user.email(),
+                role
+        );
+    }
+
+
 
     private String serializeTable(ToolResult.TableData table) {
         if (table == null) {
@@ -481,5 +479,15 @@ public class ChatService {
             return normalized;
         }
         return normalized.substring(0, MAX_TITLE_LENGTH - 3) + "...";
+    }
+
+    private String todayLine() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Colombo"));
+
+        String dayName = today.getDayOfWeek()
+                .getDisplayName(TextStyle.FULL, Locale.ENGLISH);
+
+        return "\n\nCurrent date: " + dayName + ", " + today
+                + " (Sri Lanka time).";
     }
 }
