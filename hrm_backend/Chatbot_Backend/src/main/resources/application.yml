@@ -34,6 +34,12 @@ spring:
         format_sql: true
     open-in-view: false
 
+  # ── File upload limits (RAG document upload) ──
+  servlet:
+    multipart:
+      max-file-size: ${RAG_MAX_UPLOAD:10MB}
+      max-request-size: ${RAG_MAX_UPLOAD_REQUEST:11MB}
+
   # ── Spring AI (Google Gemini via Google GenAI) ──
   ai:
     google:
@@ -81,3 +87,25 @@ logging:
 
 chat:
   rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}
+
+# ── RAG document ingestion (Member 1) ──────────────────
+rag:
+  enabled: ${RAG_ENABLED:true}
+  upload:
+    max-file-size-bytes: 10485760          # keep in step with spring.servlet.multipart.max-file-size
+    max-pages: 500
+    max-text-chars: 2000000
+  chunking:
+    size-chars: ${RAG_CHUNK_SIZE:1000}
+    overlap-chars: ${RAG_CHUNK_OVERLAP:150}
+    min-chars: 100
+    max-chunks-per-document: 2000
+  embedding:
+    api-key: ${GEMINI_API_KEY:}            # same key as the chat model; never commit a real key
+    base-url: https://generativelanguage.googleapis.com/v1beta
+    model: ${RAG_EMBEDDING_MODEL:gemini-embedding-001}
+    dimensions: ${RAG_EMBEDDING_DIMENSIONS:768}   # must match vector(N) in table rag_chunks
+    batch-size: 50
+    max-retries: 3
+    retry-backoff-ms: 1000
+    timeout-seconds: 30
