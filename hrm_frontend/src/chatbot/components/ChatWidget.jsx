@@ -292,39 +292,45 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-  // The backend does not currently execute confirmed HRM actions.
-  const handleConfirm = async () => {
-    if (isLoading) return;
+    const resolveConfirmation = async (message, confirmed) => {
+    if (isLoading || !message?.confirmationId) return;
+    setIsLoading(true);
 
-    const result = await chatbotApi.confirmAction();
+    try {
+      const reply = await chatbotApi.confirmAction(
+        message.confirmationId,
+        confirmed,
+        activeConversationId,
+        role
+      );
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-confirmation`,
-        sender: "assistant",
-        type: "text",
-        content: result.message,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+      setMessages((previous) => [
+        // Turn the old card into plain text so the buttons cannot be pressed twice.
+        ...previous.map((m) =>
+          m.id === message.id
+            ? { ...m, type: "text", content: `${m.content} (${confirmed ? "confirmed" : "cancelled"})` }
+            : m
+        ),
+        reply,
+      ]);
+    } catch (error) {
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-confirm-error`,
+          sender: "assistant",
+          type: "error",
+          content: error.message,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  // Cancellation is currently displayed locally.
-  const handleCancel = async () => {
-    if (isLoading) return;
-
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-cancel`,
-        sender: "assistant",
-        type: "text",
-        content: "Action cancelled.",
-        timestamp: new Date().toISOString(),
-      },
-    ]);
-  };
+  const handleConfirm = (message) => resolveConfirmation(message, true);
+  const handleCancel = (message) => resolveConfirmation(message, false);
 
   return (
     <>
