@@ -47,6 +47,7 @@ import { BASE_URL, AUTH_URL, hrApi } from "../../services/api";
 import AddEmployeeModal from "./AddEmployeeModal";
 import NotificationPopup from "../../components/NotificationPopup";
 import UserMenu from "../../components/UserMenu";
+import ChatWidget from "../../chatbot/components/ChatWidget";
 import {
   groupSessionsByEmployee,
   toLocalDateString,
@@ -2949,7 +2950,9 @@ const HRDashboard = () => {
           )}
         </div>
       </main>
-    </div>
+      {/* HR Assistant Chatbot */}
+      <ChatWidget role="hr" />
+      </div>
   );
 };
 

@@ -57,6 +57,7 @@ import {
 import logo from "../assets/logo.jpg";
 import NotificationPopup from "./NotificationPopup";
 import { UserMenu } from "./UserMenu";
+import ChatWidget from "../chatbot/components/ChatWidget";
 
 // ─── Nav configs per role ────────────────────────────────────────────────────
 const NAV = {
@@ -681,6 +682,8 @@ export const PageLayout = ({
         onUnreadCountChange={setUnreadCount}
         role={role}
       />
+       {/* HRM Chatbot Widget */}
+      <ChatWidget role={role} />
     </div>
   );
 };
