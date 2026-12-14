@@ -10,6 +10,7 @@ spring:
   application:
     name: chatbot-service
 
+
   # ── PostgreSQL Database ──────────────────
   datasource:
     driver-class-name: org.postgresql.Driver
@@ -77,3 +78,6 @@ logging:
     org.springframework.security: INFO
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+chat:
+  rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}
