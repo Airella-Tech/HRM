@@ -15,4 +15,12 @@ public interface HrmTool {
     default String inputSchema() {
         return "{\"type\":\"object\",\"properties\":{}}";
     }
+        /** For ACTION tools: throw IllegalArgumentException if the arguments are not acceptable. */
+    default void validateArgs(Map<String, Object> args) {
+    }
+
+    /** For ACTION tools: the plain sentence shown to the user before they confirm. */
+    default String confirmationSummary(UserContext user, Map<String, Object> args) {
+        return "Do you want to run " + name() + "?";
+    }
 }

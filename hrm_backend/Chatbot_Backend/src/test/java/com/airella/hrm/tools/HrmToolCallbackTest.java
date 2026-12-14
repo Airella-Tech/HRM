@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.Map;
@@ -76,5 +78,18 @@ class HrmToolCallbackTest {
         String output = callback(new ToolRunLog()).call("not json at all");
 
         assertThat(mapper.readTree(output).get("result").asText()).isEqualTo("ok");
+    }
+        @Test
+    void stopsAfterTooManyToolCallsInOneMessage() throws Exception {
+        when(executor.run(any(), any(), any())).thenReturn(ToolResult.text("ok"));
+        HrmToolCallback callback = callback(new ToolRunLog());
+
+        for (int i = 0; i < 5; i++) {
+            callback.call("{}");
+        }
+        String sixth = callback.call("{}");
+
+        assertThat(mapper.readTree(sixth).get("result").asText()).contains("Too many tool calls");
+        verify(executor, times(5)).run(any(), any(), any());
     }
 }

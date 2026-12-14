@@ -1,5 +1,6 @@
 package com.airella.hrm.controller;
 
+import com.airella.hrm.service.ConfirmationService;
 import com.airella.hrm.config.SecurityConfig;
 import com.airella.hrm.dto.ChatMessageResponse;
 import com.airella.hrm.dto.ChatResponseType;
@@ -30,6 +31,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import com.airella.hrm.security.InputGuard;
 
 import java.net.SocketTimeoutException;
 import java.time.Instant;
@@ -64,6 +66,12 @@ class ChatControllerTest {
 
         @MockitoBean
         private ActiveAreaAuthorizationService activeAreaAuthorizationService;
+
+            @MockitoBean
+    private ConfirmationService confirmationService;
+    
+        @MockitoBean
+    private InputGuard inputGuard;
 
         @Value("${jwt.secret}")
         private String jwtSecret;

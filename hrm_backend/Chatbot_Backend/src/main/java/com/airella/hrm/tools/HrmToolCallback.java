@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory;
 
 /** Exposes one HrmTool to the AI, bound to the current user. Created per request. */
 public class HrmToolCallback implements ToolCallback {
+        private static final int MAX_TOOL_CALLS_PER_MESSAGE = 5;
+    private static final int MAX_TOOL_INPUT_LENGTH = 2000;
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final Logger log =
@@ -53,11 +55,15 @@ public class HrmToolCallback implements ToolCallback {
                 .build();
     }
 
-    @Override
+        @Override
     public String call(String toolInput) {
         log.info("AI called tool: {}, activeArea: {}, input: {}",
                 tool.name(), activeArea, toolInput);
 
+        if (runLog.nextCall() > MAX_TOOL_CALLS_PER_MESSAGE) {
+            return "{\"result\":\"Too many tool calls for one message. "
+                    + "Stop and answer the user with what you already have.\"}";
+        }
         Map<String, Object> args = parseArgs(toolInput);
         ToolResult result = executor.run(user, activeArea, tool, args);
 
@@ -66,16 +72,20 @@ public class HrmToolCallback implements ToolCallback {
                 result.needsConfirmation(),
                 result.pendingActionId());
 
+        ToolResult result = tool.risk() == RiskLevel.ACTION
+                ? executor.prepareAction(user, tool, args, runLog)
+                : executor.run(user, tool, args);
         runLog.add(result);
         return forModel(result);
     }
+
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         return call(toolInput);
     }
 
     private Map<String, Object> parseArgs(String toolInput) {
-        if (toolInput == null || toolInput.isBlank()) {
+                if (toolInput == null || toolInput.isBlank() || toolInput.length() > MAX_TOOL_INPUT_LENGTH) {
             return Map.of();
         }
         try {
@@ -86,15 +96,21 @@ public class HrmToolCallback implements ToolCallback {
     }
 
 
-        /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
+            /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
     private String forModel(ToolResult result) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("result", result.text() == null ? "" : result.text());
-        if (result.table() != null) {
-            out.put("columns", result.table().columns());
-            out.put("rows", result.table().rows());
-            out.put("note", "The full table is shown to the user automatically. "
-                    + "Do not repeat every row; summarise briefly.");
+        if (result.needsConfirmation()) {
+            out.put("result", "The user has been asked to confirm: " + result.text()
+                    + " NOTHING has been changed yet. Tell the user to press Confirm or Cancel. "
+                    + "Never say it is done.");
+        } else {
+            out.put("result", result.text() == null ? "" : result.text());
+            if (result.table() != null) {
+                out.put("columns", result.table().columns());
+                out.put("rows", result.table().rows());
+                out.put("note", "The full table is shown to the user automatically. "
+                        + "Do not repeat every row; summarise briefly.");
+            }
         }
         try {
             return objectMapper.writeValueAsString(out);

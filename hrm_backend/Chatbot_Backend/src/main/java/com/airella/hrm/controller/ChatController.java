@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
+import com.airella.hrm.dto.ConfirmActionRequest;
+import com.airella.hrm.service.ConfirmationService;
 import java.util.Map;
 
 /**
@@ -29,33 +31,52 @@ import java.util.Map;
 @RequestMapping("/api/chat")
 public class ChatController {
 
-    private final ChatService chatService;
+          private final ChatService chatService;
     private final ActiveAreaAuthorizationService activeAreaAuthorizationService;
     private final PendingActionService pendingActionService;
+    private final ConfirmationService confirmationService;
+    private final InputGuard inputGuard;
 
     public ChatController(
             ChatService chatService,
             ActiveAreaAuthorizationService activeAreaAuthorizationService,
             PendingActionService pendingActionService
     ) {
+    public ChatController(ChatService chatService,
+                          ActiveAreaAuthorizationService activeAreaAuthorizationService,
+                          ConfirmationService confirmationService,
+                          InputGuard inputGuard) {
         this.chatService = chatService;
         this.activeAreaAuthorizationService = activeAreaAuthorizationService;
         this.pendingActionService = pendingActionService;
+        this.confirmationService = confirmationService;
+        this.inputGuard = inputGuard;
     }
 
-    @PostMapping("/message")
+       @PostMapping("/message")
     public ResponseEntity<ChatMessageResponse> sendMessage(
             @AuthenticationPrincipal UserContext user,
             @RequestHeader("X-Active-Area") String activeArea,
             @Valid @RequestBody ChatMessageRequest request
     ) {
+        String verifiedArea = activeAreaAuthorizationService.authorize(activeArea, user);
 
-        String verifiedArea =
-                activeAreaAuthorizationService.authorize(activeArea, user);
+        // Rate limit + prompt-injection screen. A blocked message never reaches Gemini.
+        ChatMessageResponse blocked = inputGuard.screen(user, request);
+        if (blocked != null) {
+            return ResponseEntity.ok(blocked);
+        }
 
-        return ResponseEntity.ok(
-                chatService.sendMessage(user, verifiedArea, request)
-        );
+        return ResponseEntity.ok(chatService.sendMessage(user, verifiedArea, request));
+    }
+        @PostMapping("/confirm")
+    public ResponseEntity<ChatMessageResponse> confirmAction(
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
+            @Valid @RequestBody ConfirmActionRequest request
+    ) {
+        String verifiedArea = activeAreaAuthorizationService.authorize(activeArea, user);
+        return ResponseEntity.ok(confirmationService.resolve(user, verifiedArea, request));
     }
 
     @GetMapping("/history")

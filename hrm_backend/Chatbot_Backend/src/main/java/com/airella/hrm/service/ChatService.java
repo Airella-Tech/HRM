@@ -35,6 +35,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.airella.hrm.security.InputSanitizer;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -78,7 +79,7 @@ public class ChatService {
         this.toolExecutor = toolExecutor;
     }
 
-    @Transactional
+       @Transactional
     public ChatMessageResponse sendMessage(
             UserContext user,
             String activeArea,
@@ -86,7 +87,10 @@ public class ChatService {
     ) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-        String promptText = request.message().trim();
+                String promptText = InputSanitizer.clean(request.message());
+        if (promptText.isEmpty()) {
+            throw new IllegalArgumentException("Message must not be empty.");
+        }
 
         boolean isNewConversation = request.conversationId() == null;
         Conversation conversation = isNewConversation
@@ -126,6 +130,20 @@ public class ChatService {
         UUID pendingActionId = confirmationResult != null
                 ? confirmationResult.pendingActionId()
                 : null;
+        // What the user sees: a confirmation card, a real table from a tool, or the AI's text.
+        ChatResponseType responseType = ChatResponseType.INFORMATION;
+        String replyText = aiReply;
+        ToolResult tableResult = runLog.lastTable();
+        UUID confirmationId = null;
+        if (runLog.hasPending()) {
+            responseType = ChatResponseType.CONFIRMATION;
+            replyText = runLog.pendingSummary();
+            confirmationId = runLog.pendingId();
+            tableResult = null;
+        } else if (tableResult != null) {
+            responseType = ChatResponseType.TABLE;
+            replyText = tableResult.text();
+        }
 
         if (isNewConversation) {
             conversation = conversationRepository.save(conversation);
@@ -133,6 +151,14 @@ public class ChatService {
             conversation.touch();
             conversationRepository.save(conversation);
         }
+
+        // Old confirmation cards must not come back as live buttons when history is reloaded.
+        ChatResponseType storedType = responseType == ChatResponseType.CONFIRMATION
+                ? ChatResponseType.INFORMATION
+                : responseType;
+        String storedText = responseType == ChatResponseType.CONFIRMATION
+                ? replyText + " (waiting for your confirmation)"
+                : replyText;
 
         ChatMessage userMessage = new ChatMessage(
                 conversation,
@@ -143,8 +169,8 @@ public class ChatService {
         ChatMessage assistantMessage = new ChatMessage(
                 conversation,
                 ConversationHistoryResponse.MessageSender.ASSISTANT,
-                responseType,
-                replyText
+                storedType,
+                storedText
         );
         if (tableResult != null) {
             assistantMessage.setTableJson(serializeTable(tableResult.table()));
@@ -164,6 +190,8 @@ public class ChatService {
                 responseType,
                 replyText,
                 tableResult != null ? tableResult.table() : null,
+                tableResult != null ? tableResult.link() : null,
+                confirmationId
                 tableResult != null ? tableResult.link() : null,
                 confirmationResult != null,
                 pendingActionId
@@ -398,7 +426,6 @@ public class ChatService {
                 msg.getContent(),
                 table,
                 link,
-                msg.getPendingActionId(),
                 msg.getCreatedAt()
         );
     }
