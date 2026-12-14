@@ -3,20 +3,26 @@ package com.airella.hrm.tools;
 import com.airella.hrm.security.UserContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import java.util.LinkedHashMap;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Exposes one HrmTool to the AI, bound to the current user. Created per request. */
+/**
+ * Exposes one HrmTool to the AI, bound to the current user. Created per
+ * request.
+ */
 public class HrmToolCallback implements ToolCallback {
         private static final int MAX_TOOL_CALLS_PER_MESSAGE = 5;
     private static final int MAX_TOOL_INPUT_LENGTH = 2000;
 
-    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final Logger log = LoggerFactory.getLogger(HrmToolCallback.class);
+    private static final TypeReference<Map<String, Object>> MAP_TYPE=new TypeReference<>(){};
+    private static final String SERIALIZATION_FALLBACK_JSON = "{\"result\":\"Tool executed, but the response could not be serialized.\"}";
 
     private final HrmTool tool;
     private final UserContext user;
@@ -25,7 +31,7 @@ public class HrmToolCallback implements ToolCallback {
     private final ObjectMapper objectMapper;
 
     public HrmToolCallback(HrmTool tool, UserContext user, ToolExecutor executor,
-                           ToolRunLog runLog, ObjectMapper objectMapper) {
+            ToolRunLog runLog, ObjectMapper objectMapper) {
         this.tool = tool;
         this.user = user;
         this.executor = executor;
@@ -42,7 +48,7 @@ public class HrmToolCallback implements ToolCallback {
                 .build();
     }
 
-        @Override
+    @Override
     public String call(String toolInput) {
         if (runLog.nextCall() > MAX_TOOL_CALLS_PER_MESSAGE) {
             return "{\"result\":\"Too many tool calls for one message. "
@@ -52,7 +58,9 @@ public class HrmToolCallback implements ToolCallback {
         ToolResult result = tool.risk() == RiskLevel.ACTION
                 ? executor.prepareAction(user, tool, args, runLog)
                 : executor.run(user, tool, args);
-        runLog.add(result);
+        if (result != null) {
+            runLog.add(result);
+        }
         return forModel(result);
     }
 
@@ -72,12 +80,19 @@ public class HrmToolCallback implements ToolCallback {
         }
     }
 
+    /**
+     * What the AI sees. Must be valid JSON for
+     * GoogleGenAiChatModel.parseJsonToMap(). The user sees the real table
+     * separately.
+     */
+    String
 
-            /** What the AI sees. Must be valid JSON. The user sees the real table separately. */
-    private String forModel(ToolResult result) {
+    forModel(ToolResult result) {
         Map<String, Object> out = new LinkedHashMap<>();
-        if (result.needsConfirmation()) {
-            out.put("result", "The user has been asked to confirm: " + result.text()
+        if (result == null) {
+            out.put("result", "");
+        } else if (result.needsConfirmation()) {
+            out.put("result", "The user has been asked to confirm: " + (result.text() == null ? "" : result.text())
                     + " NOTHING has been changed yet. Tell the user to press Confirm or Cancel. "
                     + "Never say it is done.");
         } else {
@@ -90,9 +105,13 @@ public class HrmToolCallback implements ToolCallback {
             }
         }
         try {
+            if (objectMapper == null) {
+                return SERIALIZATION_FALLBACK_JSON;
+            }
             return objectMapper.writeValueAsString(out);
-        } catch (JsonProcessingException ex) {
-            return "{\"result\":\"The tool finished.\"}";
+        } catch (Exception ex) {
+            log.warn("Failed to serialize tool response for {}: {}", tool != null ? tool.name() : "unknown", ex.getMessage());
+            return SERIALIZATION_FALLBACK_JSON;
         }
     }
 }

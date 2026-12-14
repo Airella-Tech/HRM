@@ -122,7 +122,6 @@ const mapMessage = (message) => {
     type: mappedType,
     content: message.text || "",
     timestamp: message.timestamp || new Date().toISOString(),
-        confirmationId: message.confirmationId || null,
   };
 
   if (mappedType === "table") {
@@ -136,6 +135,23 @@ const mapMessage = (message) => {
   if (mappedType === "link" && message.link) {
     mappedMessage.label = message.link.label || "Open link";
     mappedMessage.url = message.link.path || "";
+  }
+
+  // Any other reply (text, table) can also carry a link to an HRM page.
+  if (mappedType !== "link" && message.link?.path) {
+    mappedMessage.linkLabel = message.link.label || "Open page";
+    mappedMessage.linkPath = message.link.path;
+  }
+
+  // A confirmation card can only be answered while the backend still holds
+  // its pending action. The id is only sent with a live reply; messages
+  // loaded from history have no id, so their buttons are not shown.
+  if (mappedType === "confirmation") {
+    if (message.confirmationId) {
+      mappedMessage.confirmationId = message.confirmationId;
+    } else {
+      mappedMessage.confirmationStatus = "inactive";
+    }
   }
 
   return mappedMessage;
@@ -231,19 +247,37 @@ export const chatbotApi = {
     return createWelcomeMessage(role).content;
   },
 
-  // The current backend does not provide an action execution endpoint.
-    // Confirm or cancel an action the assistant proposed.
-  async confirmAction(confirmationId, confirmed, conversationId = null, activeArea = "employee") {
+  // Confirm or cancel an action the backend is waiting on.
+  // POST /api/chat/confirm  { conversationId, confirmationId, confirmed }
+  // The confirmationId always comes from the backend reply; it is never made up here.
+  async confirmAction(
+    { conversationId = null, confirmationId, confirmed },
+    activeArea = "employee"
+  ) {
+    if (!confirmationId) {
+      throw new Error("This request can no longer be confirmed. Please ask again.");
+    }
+
     const data = await request(
       "/confirm",
       {
         method: "POST",
-        body: JSON.stringify({ conversationId, confirmationId, confirmed }),
+        body: JSON.stringify({
+          conversationId,
+          confirmationId,
+          confirmed: Boolean(confirmed),
+        }),
       },
       activeArea
     );
 
-    return mapMessage({ ...data, sender: "ASSISTANT" });
+    return {
+      ...mapMessage({
+        ...data,
+        sender: "ASSISTANT",
+      }),
+      conversationId: data.conversationId,
+    };
   },
 };
 

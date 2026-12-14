@@ -103,7 +103,8 @@ public class ConfirmationService {
         }
 
         // Permission is checked again, and the call is audited, inside run().
-        ToolResult result = toolExecutor.run(user, tool, args);
+        // Same area-based role as when the tool was offered to the AI (see ChatService.asArea).
+        ToolResult result = toolExecutor.run(ChatService.asArea(user, activeArea), tool, args);
         return reply(user, activeArea, conversationId, result.text());
     }
 

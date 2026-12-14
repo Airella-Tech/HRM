@@ -1,4 +1,6 @@
 
+import { Link } from "react-router-dom";
+
 import ChatTable from "./ChatTable";
 import ChatConfirmation from "./ChatConfirmation";
 
@@ -48,6 +50,7 @@ function ChatMessage({
             onConfirm={() => onConfirm?.(message)}
             onCancel={() => onCancel?.(message)}
             disabled={confirmationDisabled}
+            status={message.confirmationStatus || "pending"}
           />
         );
 
@@ -88,6 +91,16 @@ function ChatMessage({
         )}
 
         {renderContent()}
+
+        {/* Button to the matching HRM page, for replies that carry a link */}
+        {message.linkPath && (
+          <Link
+            to={message.linkPath}
+            className="mt-2 inline-block rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-100"
+          >
+            {message.linkLabel || "Open page"}
+          </Link>
+        )}
 
         {/* Message timestamp */}
         {message.timestamp && (
