@@ -16,7 +16,12 @@ import com.airella.hrm.exception.GeminiServiceException;
 import com.airella.hrm.repository.ChatMessageRepository;
 import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.security.UserContext;
+import com.airella.hrm.tools.HrmTool;
+import com.airella.hrm.tools.HrmToolCallback;
+import com.airella.hrm.tools.ToolExecutor;
+import com.airella.hrm.tools.ToolRegistry;
 import com.airella.hrm.tools.ToolResult;
+import com.airella.hrm.tools.ToolRunLog;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -25,17 +30,11 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.airella.hrm.tools.ToolResultCollector;
-import com.airella.hrm.tools.recruitment.ListVacanciesTool;
-import com.airella.hrm.tools.recruitment.GetApplicationStatsTool;
-import com.airella.hrm.tools.recruitment.ListApplicationsTool;
-import com.airella.hrm.tools.recruitment.ListMyInterviewsTool;
-import com.airella.hrm.tools.recruitment.GetOfferStatusTool;
-import java.util.Map;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,11 +57,8 @@ public class ChatService {
     private final ChatClientConfig chatClientConfig;
     private final ObjectProvider<ChatClient> chatClientProvider;
     private final ObjectMapper objectMapper;
-    private final ListVacanciesTool listVacanciesTool;
-    private final GetApplicationStatsTool getApplicationStatsTool;
-    private final ListApplicationsTool listApplicationsTool;
-    private final ListMyInterviewsTool listMyInterviewsTool;
-    private final GetOfferStatusTool getOfferStatusTool;
+    private final ToolRegistry toolRegistry;
+    private final ToolExecutor toolExecutor;
 
     public ChatService(
             ConversationRepository conversationRepository,
@@ -70,22 +66,16 @@ public class ChatService {
             ChatClientConfig chatClientConfig,
             ObjectProvider<ChatClient> chatClientProvider,
             ObjectMapper objectMapper,
-            ListVacanciesTool listVacanciesTool,
-            GetApplicationStatsTool getApplicationStatsTool,
-            ListApplicationsTool listApplicationsTool,
-            ListMyInterviewsTool listMyInterviewsTool,
-            GetOfferStatusTool getOfferStatusTool
+            ToolRegistry toolRegistry,
+            ToolExecutor toolExecutor
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.chatClientConfig = chatClientConfig;
         this.chatClientProvider = chatClientProvider;
         this.objectMapper = objectMapper;
-        this.listVacanciesTool = listVacanciesTool;
-        this.getApplicationStatsTool = getApplicationStatsTool;
-        this.listApplicationsTool = listApplicationsTool;
-        this.listMyInterviewsTool = listMyInterviewsTool;
-        this.getOfferStatusTool = getOfferStatusTool;
+        this.toolRegistry = toolRegistry;
+        this.toolExecutor = toolExecutor;
     }
 
     @Transactional
@@ -106,15 +96,36 @@ public class ChatService {
                 ? List.of()
                 : loadContextMessages(conversation.getId(), userId);
 
-        GeminiResult geminiResult = callGemini(
+        ToolRunLog runLog = new ToolRunLog();
+        String aiReply = callGemini(
+                user,
+                userRole,
                 contextMessages,
                 promptText,
-                user,
-                userRole
+                runLog
         );
 
-        String aiReply = geminiResult.text();
-        ToolResult toolResult = geminiResult.toolResult();
+        // A real pending action must take priority over ordinary AI text or tables.
+        ToolResult confirmationResult = runLog.lastConfirmation();
+        ToolResult tableResult = confirmationResult == null
+                ? runLog.lastTable()
+                : null;
+
+        ChatResponseType responseType = confirmationResult != null
+                ? ChatResponseType.CONFIRMATION
+                : tableResult != null
+                ? ChatResponseType.TABLE
+                : ChatResponseType.INFORMATION;
+
+        String replyText = confirmationResult != null
+                ? confirmationResult.text()
+                : tableResult != null
+                ? tableResult.text()
+                : aiReply;
+
+        UUID pendingActionId = confirmationResult != null
+                ? confirmationResult.pendingActionId()
+                : null;
 
         if (isNewConversation) {
             conversation = conversationRepository.save(conversation);
@@ -129,40 +140,33 @@ public class ChatService {
                 null,
                 promptText
         );
-        ChatResponseType responseType = determineResponseType(toolResult);
-
         ChatMessage assistantMessage = new ChatMessage(
                 conversation,
                 ConversationHistoryResponse.MessageSender.ASSISTANT,
                 responseType,
-                aiReply
+                replyText
         );
-
-        if (toolResult != null) {
-
-            if (toolResult.table() != null) {
-                try {
-                    assistantMessage.setTableJson(
-                            objectMapper.writeValueAsString(toolResult.table())
-                    );
-                } catch (JsonProcessingException ex) {
-                    log.warn("Could not serialize chatbot table metadata", ex);
-                }
+        if (tableResult != null) {
+            assistantMessage.setTableJson(serializeTable(tableResult.table()));
+            if (tableResult.link() != null) {
+                assistantMessage.setLinkLabel(tableResult.link().label());
+                assistantMessage.setLinkPath(tableResult.link().path());
             }
+        }
 
-            if (toolResult.link() != null) {
-                assistantMessage.setLinkLabel(toolResult.link().label());
-                assistantMessage.setLinkPath(toolResult.link().path());
-            }
+        if (pendingActionId != null) {
+            assistantMessage.setPendingActionId(pendingActionId);
         }
         chatMessageRepository.saveAll(List.of(userMessage, assistantMessage));
 
         return new ChatMessageResponse(
                 conversation.getId(),
                 responseType,
-                aiReply,
-                toolResult == null ? null : toolResult.table(),
-                toolResult == null ? null : toolResult.link()
+                replyText,
+                tableResult != null ? tableResult.table() : null,
+                tableResult != null ? tableResult.link() : null,
+                confirmationResult != null,
+                pendingActionId
         );
     }
 
@@ -212,7 +216,7 @@ public class ChatService {
     }
 
     @Transactional
-    public void deleteConversation(UserContext user,  String activeArea,UUID conversationId) {
+    public void deleteConversation(UserContext user, String activeArea, UUID conversationId) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
         Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
@@ -306,137 +310,79 @@ public class ChatService {
         return context;
     }
 
-
-    private GeminiResult callGemini(
-            List<Message> contextMessages,
-            String promptText,
-            UserContext user,
-            String activeArea
-    ) {
+    private String callGemini(UserContext user,
+                              String activeArea,
+                              List<Message> contextMessages,
+                              String promptText,
+                              ToolRunLog runLog) {
         ChatClient chatClient = chatClientProvider.getIfAvailable();
-
         if (!chatClientConfig.isGeminiConfigured() || chatClient == null) {
             throw new GeminiConfigurationException(
                     "Gemini API is not configured. Please set GEMINI_API_KEY in the backend environment."
             );
         }
 
-        final int maxAttempts = 3;
+        try {
+            ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
+                    .messages(contextMessages)
+                    .user(promptText);
 
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-                String reply;
-                ToolResult toolResult = null;
-
-                if ("RECRUITER".equals(activeArea)) {
-
-                    ToolResultCollector collector = new ToolResultCollector();
-
-                    reply = chatClient.prompt()
-                            .messages(contextMessages)
-                            .tools(
-                                    listVacanciesTool,
-                                    getApplicationStatsTool,
-                                    listApplicationsTool,
-                                    listMyInterviewsTool,
-                                    getOfferStatusTool
-                            )
-                            .toolContext(Map.of(
-                                    "userContext", user,
-                                    "toolResultCollector", collector
-                            ))
-                            .user(promptText)
-                            .call()
-                            .content();
-
-                    toolResult = collector.get();
-
-                } else {
-
-                    reply = chatClient.prompt()
-                            .messages(contextMessages)
-                            .user(promptText)
-                            .call()
-                            .content();
-                }
-
-                if (reply == null || reply.isBlank()) {
-                    throw new GeminiServiceException(
-                            "Gemini returned an empty response.",
-                            null
-                    );
-                }
-
-                return new GeminiResult(reply.trim(), toolResult);
-
-            } catch (GeminiServiceException ex) {
-                throw ex;
-
-            } catch (Exception ex) {
-
-                log.error(
-                        "Gemini invocation failed (attempt {}/{}): {}",
-                        attempt,
-                        maxAttempts,
-                        ex.getMessage()
-                );
-
-                if (!isTemporaryGeminiFailure(ex) || attempt == maxAttempts) {
-                    throw new GeminiServiceException(
-                            "Gemini is temporarily unavailable. Please try again later.",
-                            ex
-                    );
-                }
-
-                try {
-                    long delay = 1000L * attempt;
-                    Thread.sleep(delay);
-
-                } catch (InterruptedException interruptedEx) {
-                    Thread.currentThread().interrupt();
-
-                    throw new GeminiServiceException(
-                            "Gemini request was interrupted.",
-                            interruptedEx
-                    );
-                }
+            // The AI only ever sees the tools this user's role may use.
+            List<ToolCallback> callbacks =
+                    buildToolCallbacks(user, activeArea, runLog);
+            if (!callbacks.isEmpty()) {
+                spec = spec.toolCallbacks(callbacks);
             }
-        }
 
-        throw new GeminiServiceException(
-                "Failed to obtain response from Gemini.",
-                null
-        );
+            String reply = spec.call().content();
+
+            if (reply == null || reply.isBlank()) {
+                throw new GeminiServiceException("Gemini returned an empty response.", null);
+            }
+            return reply.trim();
+        } catch (GeminiServiceException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Gemini invocation failed: {}", ex.getMessage());
+            throw new GeminiServiceException("Failed to obtain response from Gemini.", ex);
+        }
     }
 
-    private boolean isTemporaryGeminiFailure(Throwable ex) {
+    private List<ToolCallback> buildToolCallbacks(
+            UserContext user,
+            String activeArea,
+            ToolRunLog runLog
+    ) {
+        List<HrmTool> allowed = toolRegistry.toolsFor(user, activeArea);
 
-        Throwable current = ex;
+        List<ToolCallback> callbacks = new ArrayList<>(allowed.size());
 
-        while (current != null) {
-
-            String message = current.getMessage();
-
-            if (message != null) {
-                String normalized = message.toLowerCase();
-
-                if (normalized.contains("503")
-                        || normalized.contains("429")
-                        || normalized.contains("500")
-                        || normalized.contains("502")
-                        || normalized.contains("504")
-                        || normalized.contains("high demand")
-                        || normalized.contains("service unavailable")
-                        || normalized.contains("resource exhausted")
-                        || normalized.contains("rate limit")) {
-                    return true;
-                }
-            }
-
-            current = current.getCause();
+        for (HrmTool tool : allowed) {
+            callbacks.add(
+                    new HrmToolCallback(
+                            tool,
+                            user,
+                            activeArea,
+                            toolExecutor,
+                            runLog,
+                            objectMapper
+                    )
+            );
         }
 
-        return false;
+        return callbacks;
+    }
+
+    private String serializeTable(ToolResult.TableData table) {
+        if (table == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(table);
+        } catch (JsonProcessingException ex) {
+            log.warn("Could not serialize table for storage", ex);
+            return null;
+        }
     }
 
     private ConversationHistoryResponse.MessageItem toMessageItem(ChatMessage msg) {
@@ -452,6 +398,7 @@ public class ChatService {
                 msg.getContent(),
                 table,
                 link,
+                msg.getPendingActionId(),
                 msg.getCreatedAt()
         );
     }
@@ -475,33 +422,4 @@ public class ChatService {
         }
         return normalized.substring(0, MAX_TITLE_LENGTH - 3) + "...";
     }
-
-    private ChatResponseType determineResponseType(ToolResult result) {
-
-        if (result == null) {
-            return ChatResponseType.INFORMATION;
-        }
-
-        if (result.needsConfirmation()) {
-            return ChatResponseType.CONFIRMATION;
-        }
-
-        if (result.table() != null) {
-            return ChatResponseType.TABLE;
-        }
-
-        if (result.link() != null) {
-            return ChatResponseType.LINK;
-        }
-
-        return ChatResponseType.INFORMATION;
-    }
-
-    private record GeminiResult(
-            String text,
-            ToolResult toolResult
-    ) {
-    }
-
-
 }

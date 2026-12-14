@@ -22,12 +22,35 @@ public class ToolExecutor {
         this.auditService = auditService;
     }
 
-    public ToolResult run(UserContext user, HrmTool tool, Map<String, Object> args) {
-        try {
-            permissionService.check(user, tool);
-        } catch (ToolDeniedException ex) {
-            auditService.record(user, tool.name(), args, AuditLog.Outcome.DENIED, ex.getMessage());
-            return ToolResult.text(ex.getMessage());
+    public ToolResult run(UserContext user, String activeArea, HrmTool tool, Map<String, Object> args) {
+        boolean recruitmentTool = tool.allowedRoles().stream()
+                .anyMatch(role -> role.equalsIgnoreCase("RECRUITER"));
+
+        if (activeArea == null || activeArea.isBlank()) {
+            String message = "The active area is missing. Please refresh and try again.";
+            auditService.record(user, tool.name(), args, AuditLog.Outcome.DENIED, message);
+            return ToolResult.text(message);
+        }
+
+        if (recruitmentTool && !activeArea.equalsIgnoreCase("RECRUITER")) {
+            String message = "This tool is only available in the Recruitment area.";
+            auditService.record(user, tool.name(), args, AuditLog.Outcome.DENIED, message);
+            return ToolResult.text(message);
+        }
+
+        if (!recruitmentTool && activeArea.equalsIgnoreCase("RECRUITER")) {
+            String message = "This tool is not available in the Recruitment area.";
+            auditService.record(user, tool.name(), args, AuditLog.Outcome.DENIED, message);
+            return ToolResult.text(message);
+        }
+
+        if (!recruitmentTool) {
+            try {
+                permissionService.check(user, tool);
+            } catch (ToolDeniedException ex) {
+                auditService.record(user, tool.name(), args, AuditLog.Outcome.DENIED, ex.getMessage());
+                return ToolResult.text(ex.getMessage());
+            }
         }
 
         try {

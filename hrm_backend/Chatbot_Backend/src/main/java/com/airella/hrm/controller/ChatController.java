@@ -5,7 +5,11 @@ import com.airella.hrm.dto.ChatMessageResponse;
 import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.dto.ConversationSummaryResponse;
 import com.airella.hrm.dto.SuggestionResponse;
+import com.airella.hrm.dto.PendingActionRequest;
 import com.airella.hrm.security.UserContext;
+import com.airella.hrm.tools.PendingActionService;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.http.HttpStatus;
 import com.airella.hrm.service.ActiveAreaAuthorizationService;
 import com.airella.hrm.service.ChatService;
 import jakarta.validation.Valid;
@@ -15,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
 
 /**
  * Common REST API endpoints for the HRM AI Chatbot.
@@ -26,10 +31,16 @@ public class ChatController {
 
     private final ChatService chatService;
     private final ActiveAreaAuthorizationService activeAreaAuthorizationService;
+    private final PendingActionService pendingActionService;
 
-    public ChatController(ChatService chatService,ActiveAreaAuthorizationService activeAreaAuthorizationService) {
+    public ChatController(
+            ChatService chatService,
+            ActiveAreaAuthorizationService activeAreaAuthorizationService,
+            PendingActionService pendingActionService
+    ) {
         this.chatService = chatService;
         this.activeAreaAuthorizationService = activeAreaAuthorizationService;
+        this.pendingActionService = pendingActionService;
     }
 
     @PostMapping("/message")
@@ -94,8 +105,91 @@ public class ChatController {
             @AuthenticationPrincipal UserContext user,
             @RequestHeader("X-Active-Area") String activeArea
     ) {
-            activeAreaAuthorizationService.authorize(activeArea, user);
+        activeAreaAuthorizationService.authorize(activeArea, user);
 
-            return ResponseEntity.ok(chatService.getSuggestions(user));
+        return ResponseEntity.ok(chatService.getSuggestions(user));
+    }
+
+    @PostMapping("/actions/confirm")
+    public ResponseEntity<Map<String, Object>> confirmPendingAction(
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
+            @Valid @RequestBody PendingActionRequest request
+    ) {
+        String verifiedArea =
+                activeAreaAuthorizationService.authorize(activeArea, user);
+
+        if (!"RECRUITER".equalsIgnoreCase(verifiedArea)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                    Map.of(
+                            "success", false,
+                            "message", "Pending actions are only available in Recruitment."
+                    )
+            );
+        }
+
+        JsonNode result = pendingActionService.confirmPendingAction(
+                request.pendingActionId(),
+                user,
+                verifiedArea
+        );
+
+        if (result == null) {
+            return ResponseEntity.status(HttpStatus.GONE).body(
+                    Map.of(
+                            "success", false,
+                            "message", "This confirmation has expired. Please submit the vacancy details again."
+                    )
+            );
+        }
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "success", true,
+                        "message", "Vacancy draft created successfully.",
+                        "result", result
+                )
+        );
+    }
+
+    @PostMapping("/actions/cancel")
+    public ResponseEntity<Map<String, Object>> cancelPendingAction(
+            @AuthenticationPrincipal UserContext user,
+            @RequestHeader("X-Active-Area") String activeArea,
+            @Valid @RequestBody PendingActionRequest request
+    ) {
+        String verifiedArea =
+                activeAreaAuthorizationService.authorize(activeArea, user);
+
+        if (!"RECRUITER".equalsIgnoreCase(verifiedArea)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                    Map.of(
+                            "success", false,
+                            "message", "Pending actions are only available in Recruitment."
+                    )
+            );
+        }
+
+        boolean cancelled = pendingActionService.cancelPendingAction(
+                request.pendingActionId(),
+                user,
+                verifiedArea
+        );
+
+        if (!cancelled) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                    Map.of(
+                            "success", false,
+                            "message", "This action could not be cancelled. It may have expired or already been processed."
+                    )
+            );
+        }
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "success", true,
+                        "message", "Action cancelled successfully."
+                )
+        );
     }
 }

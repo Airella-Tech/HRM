@@ -15,6 +15,17 @@ public record ChatMessageResponse(
         ChatResponseType type,
         String text,
         ToolResult.TableData table,
-        ToolResult.Link link
+        ToolResult.Link link,
+        boolean needsConfirmation,
+        UUID pendingActionId
 ) {
+    public ChatMessageResponse(
+            UUID conversationId,
+            ChatResponseType type,
+            String text,
+            ToolResult.TableData table,
+            ToolResult.Link link
+    ) {
+        this(conversationId, type, text, table, link, false, null);
+    }
 }

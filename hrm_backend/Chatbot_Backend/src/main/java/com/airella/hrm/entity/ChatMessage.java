@@ -57,6 +57,9 @@ public class ChatMessage {
     @Column(name = "link_path", length = 500)
     private String linkPath;
 
+    @Column(name = "pending_action_id")
+    private UUID pendingActionId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

@@ -3,11 +3,10 @@
 # ============================================
 
 # ── .env file location (spring-dotenv reads this at root level) ──
+env:
+  directory: ../
 
 spring:
-  config:
-    import: optional:file:../.env[.properties]
-
   application:
     name: chatbot-service
 

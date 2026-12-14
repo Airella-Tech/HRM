@@ -19,6 +19,7 @@ import com.airella.hrm.repository.InterviewRoundDecisionRepository;
 import com.airella.hrm.repository.InterviewTemplateRoundRepository;
 import com.airella.hrm.repository.PhysicalLocationRepository;
 import com.airella.hrm.repository.VacancyInterviewTemplateRepository;
+import com.airella.hrm.dto.InterviewConflictCheckRequestDTO;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -100,6 +101,173 @@ public class InterviewService {
         this.vacancyTemplateRepository = vacancyTemplateRepository;
         this.templateRoundRepository = templateRoundRepository;
     }
+
+    // ------------------------------------------------------------
+// VALIDATE INTERVIEW SCHEDULE WITHOUT SAVING
+// ------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public void validateSchedule(InterviewRequestDTO request) {
+
+        Long companyId = authService.getCurrentCompanyId();
+
+        Interview interview = new Interview();
+        interview.setCompanyId(companyId);
+
+        // Validate and populate the proposed interview details.
+        apply(interview, request, companyId);
+
+        // Use the same assigned template and configured duration
+        // as the actual interview creation workflow.
+        InterviewTemplateVersion templateVersion =
+                getAssignedTemplateVersion(
+                        interview.getVacancyId(),
+                        companyId
+                );
+
+        interview.setTemplateVersion(templateVersion);
+
+        // Validate progression requirements.
+        validateRoundProgression(interview, companyId);
+
+        // Reuse the existing conflict validations.
+        validateNoInterviewerConflicts(
+                interview,
+                request.interviewerIds(),
+                companyId
+        );
+
+        validateNoInterviewerApprovedLeave(
+                interview,
+                request.interviewerIds(),
+                companyId
+        );
+
+        validateNoCandidateConflicts(interview, companyId);
+
+        validateNoPhysicalLocationConflicts(interview, companyId);
+    }
+
+
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> checkScheduleConflicts(
+            InterviewConflictCheckRequestDTO request
+    ) {
+        if (request == null
+                || request.interviewDate() == null
+                || request.interviewTime() == null) {
+            throw new BusinessException(
+                    "Interview date and time are required."
+            );
+        }
+
+        Integer duration = request.durationMinutes() == null
+                ? 60
+                : request.durationMinutes();
+
+        if (duration < 1 || duration > 480) {
+            throw new BusinessException(
+                    "Interview duration must be between 1 and 480 minutes."
+            );
+        }
+
+        String interviewerName = request.interviewerName() == null
+                ? null
+                : request.interviewerName().trim();
+
+        boolean hasInterviewerName =
+                interviewerName != null && !interviewerName.isBlank();
+
+        boolean hasInterviewerIds =
+                request.interviewerIds() != null
+                        && !request.interviewerIds().isEmpty();
+
+        if (!hasInterviewerName && !hasInterviewerIds) {
+            throw new BusinessException(
+                    "Please provide an interviewer name or interviewer ID."
+            );
+        }
+
+        if (hasInterviewerName && hasInterviewerIds) {
+            throw new BusinessException(
+                    "Provide either an interviewer name or interviewer IDs, not both."
+            );
+        }
+
+        Long companyId = authService.getCurrentCompanyId();
+
+        // Resolve the interviewer using either their name or ID.
+        List<UserSummaryDTO> selectedUsers;
+
+        if (hasInterviewerName) {
+            selectedUsers = resolveInterviewerByName(interviewerName);
+        } else {
+            selectedUsers = resolveInterviewerUsers(
+                    request.interviewerIds()
+            );
+        }
+
+        if (selectedUsers.isEmpty()) {
+            throw new BusinessException(
+                    "No valid interviewer was found."
+            );
+        }
+
+        List<Long> resolvedInterviewerIds = selectedUsers.stream()
+                .map(UserSummaryDTO::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+
+        if (resolvedInterviewerIds.isEmpty()) {
+            throw new BusinessException(
+                    "Unable to identify the selected interviewer."
+            );
+        }
+
+        Interview proposedInterview = new Interview();
+        proposedInterview.setCompanyId(companyId);
+        proposedInterview.setInterviewDate(request.interviewDate());
+        proposedInterview.setInterviewTime(request.interviewTime());
+        proposedInterview.setDurationMinutes(duration);
+
+        // Check existing interview bookings.
+        validateNoInterviewerConflicts(
+                proposedInterview,
+                resolvedInterviewerIds,
+                companyId
+        );
+
+        // Check approved interviewer leave.
+        validateNoInterviewerApprovedLeave(
+                proposedInterview,
+                resolvedInterviewerIds,
+                companyId
+        );
+
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        result.put("available", true);
+        result.put("interviewDate", request.interviewDate());
+        result.put("interviewTime", request.interviewTime());
+        result.put("durationMinutes", duration);
+        result.put("interviewerIds", resolvedInterviewerIds);
+        result.put(
+                "interviewerNames",
+                selectedUsers.stream()
+                        .map(UserSummaryDTO::getFullName)
+                        .toList()
+        );
+        result.put(
+                "message",
+                "No interviewer scheduling conflicts or approved leave found."
+        );
+
+        return result;
+    }
+
+
 
     // ------------------------------------------------------------
     // CREATE INTERVIEW
@@ -1297,6 +1465,311 @@ public class InterviewService {
     }
 
     // ------------------------------------------------------------
+// CHECK APPLICATION INTERVIEW ROUND PROGRESSION
+// ------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> checkProgression(Long applicationId) {
+
+        if (applicationId == null || applicationId <= 0) {
+            throw new BusinessException("A valid application ID is required.");
+        }
+
+        Long companyId = authService.getCurrentCompanyId();
+
+        // Get all interviews for this application within the company.
+        List<Interview> applicationInterviews =
+                interviewRepository
+                        .findByCompanyIdAndApplicationIdOrderByInterviewDateDesc(
+                                companyId,
+                                applicationId
+                        );
+
+        // Cancelled interviews must not count towards progression.
+        List<Interview> activeInterviews = applicationInterviews.stream()
+                .filter(interview ->
+                        !"Cancelled".equalsIgnoreCase(interview.getStatus()))
+                .toList();
+
+        if (activeInterviews.isEmpty()) {
+            throw new ResourceNotFoundException(
+                    "Interview",
+                    "applicationId",
+                    applicationId
+            );
+        }
+
+        // Use the latest active interview to identify the vacancy
+        // and the exact template version used by this application.
+        Interview referenceInterview = activeInterviews.get(0);
+
+        InterviewTemplateVersion templateVersion =
+                referenceInterview.getTemplateVersion();
+
+        // --------------------------------------------------------
+        // TEMPLATE-BASED INTERVIEW PROGRESSION
+        // --------------------------------------------------------
+
+        if (templateVersion != null) {
+
+            List<InterviewTemplateRound> configuredRounds =
+                    templateRoundRepository
+                            .findAllByTemplateVersion_IdOrderByRoundOrderAsc(
+                                    templateVersion.getId()
+                            );
+
+            if (configuredRounds == null || configuredRounds.isEmpty()) {
+                throw new BusinessException(
+                        "The assigned interview template has no configured rounds."
+                );
+            }
+
+            for (int i = 0; i < configuredRounds.size(); i++) {
+
+                InterviewTemplateRound configuredRound =
+                        configuredRounds.get(i);
+
+                String roundName = configuredRound.getRoundName();
+
+                // Find interviews for this exact round and template version.
+                List<Interview> roundInterviews = activeInterviews.stream()
+                        .filter(interview ->
+                                Objects.equals(
+                                        interview.getVacancyId(),
+                                        referenceInterview.getVacancyId()
+                                ))
+                        .filter(interview ->
+                                interview.getTemplateVersion() != null
+                                        && Objects.equals(
+                                        interview.getTemplateVersion().getId(),
+                                        templateVersion.getId()
+                                ))
+                        .filter(interview ->
+                                Objects.equals(
+                                        normalizeRound(interview.getInterviewRound()),
+                                        normalizeRound(roundName)
+                                ))
+                        .toList();
+
+                // No interview exists for this round.
+                // All preceding rounds have already passed the checks.
+                if (roundInterviews.isEmpty()) {
+
+                    String previousRound = i == 0
+                            ? null
+                            : configuredRounds.get(i - 1).getRoundName();
+
+                    return buildProgressionResult(
+                            applicationId,
+                            referenceInterview,
+                            previousRound,
+                            roundName,
+                            true,
+                            i == 0
+                                    ? "The candidate is eligible for the first interview round."
+                                    : "The previous round was approved. The candidate can proceed to "
+                                    + roundName + "."
+                    );
+                }
+
+                // Check whether at least one interview in this round
+                // satisfies all progression requirements.
+                boolean roundApproved = roundInterviews.stream()
+                        .anyMatch(interview -> {
+
+                            if (!"Completed".equalsIgnoreCase(
+                                    interview.getStatus())) {
+                                return false;
+                            }
+
+                            boolean evaluationsSubmitted =
+                                    interviewEvaluationService
+                                            .hasAllAssignedEvaluationsSubmitted(
+                                                    interview.getId()
+                                            );
+
+                            if (!evaluationsSubmitted) {
+                                return false;
+                            }
+
+                            return decisionRepository
+                                    .existsByCompanyIdAndInterviewIdAndDecision(
+                                            companyId,
+                                            interview.getId(),
+                                            InterviewRoundDecision.Decision.APPROVED
+                                    );
+                        });
+
+                if (!roundApproved) {
+
+                    String followingRound =
+                            i + 1 < configuredRounds.size()
+                                    ? configuredRounds.get(i + 1).getRoundName()
+                                    : null;
+
+                    return buildProgressionResult(
+                            applicationId,
+                            referenceInterview,
+                            roundName,
+                            followingRound,
+                            false,
+                            "The " + roundName
+                                    + " must be completed, all assigned interviewers "
+                                    + "must submit their evaluations, and the "
+                                    + "Recruitment Manager must approve the round "
+                                    + "before the candidate can proceed."
+                    );
+                }
+            }
+
+            // Every configured round has been approved.
+            return buildProgressionResult(
+                    applicationId,
+                    referenceInterview,
+                    configuredRounds.get(configuredRounds.size() - 1).getRoundName(),
+                    null,
+                    false,
+                    "The candidate has completed all configured interview rounds. "
+                            + "There are no further rounds to schedule."
+            );
+        }
+
+        // --------------------------------------------------------
+        // LEGACY FIXED INTERVIEW PROGRESSION
+        // --------------------------------------------------------
+
+        for (int i = 0; i < INTERVIEW_ROUNDS.size(); i++) {
+
+            final int roundIndex = i;
+
+            String roundName = INTERVIEW_ROUNDS.get(roundIndex);
+
+            List<Interview> roundInterviews = activeInterviews.stream()
+                    .filter(interview ->
+                            Objects.equals(
+                                    interview.getVacancyId(),
+                                    referenceInterview.getVacancyId()
+                            ))
+                    .filter(interview ->
+                            interview.getTemplateVersion() == null)
+                    .filter(interview ->
+                            getRoundIndex(interview.getInterviewRound()) == roundIndex)
+                    .toList();
+
+            if (roundInterviews.isEmpty()) {
+
+                String previousRound = i == 0
+                        ? null
+                        : INTERVIEW_ROUNDS.get(i - 1);
+
+                return buildProgressionResult(
+                        applicationId,
+                        referenceInterview,
+                        previousRound,
+                        roundName,
+                        true,
+                        i == 0
+                                ? "The candidate is eligible for the first interview round."
+                                : "The previous round was approved. The candidate can proceed to "
+                                + roundName + "."
+                );
+            }
+
+            boolean roundApproved = roundInterviews.stream()
+                    .anyMatch(interview -> {
+
+                        if (!"Completed".equalsIgnoreCase(
+                                interview.getStatus())) {
+                            return false;
+                        }
+
+                        boolean evaluationsSubmitted =
+                                interviewEvaluationService
+                                        .hasAllAssignedEvaluationsSubmitted(
+                                                interview.getId()
+                                        );
+
+                        if (!evaluationsSubmitted) {
+                            return false;
+                        }
+
+                        return decisionRepository
+                                .existsByCompanyIdAndInterviewIdAndDecision(
+                                        companyId,
+                                        interview.getId(),
+                                        InterviewRoundDecision.Decision.APPROVED
+                                );
+                    });
+
+            if (!roundApproved) {
+
+                String followingRound =
+                        i + 1 < INTERVIEW_ROUNDS.size()
+                                ? INTERVIEW_ROUNDS.get(i + 1)
+                                : null;
+
+                return buildProgressionResult(
+                        applicationId,
+                        referenceInterview,
+                        roundName,
+                        followingRound,
+                        false,
+                        "The " + roundName
+                                + " must be completed, all assigned interviewers "
+                                + "must submit their evaluations, and the "
+                                + "Recruitment Manager must approve the round "
+                                + "before the candidate can proceed."
+                );
+            }
+        }
+
+        return buildProgressionResult(
+                applicationId,
+                referenceInterview,
+                INTERVIEW_ROUNDS.get(INTERVIEW_ROUNDS.size() - 1),
+                null,
+                false,
+                "The candidate has completed all legacy interview rounds. "
+                        + "There are no further rounds to schedule."
+        );
+    }
+
+// ------------------------------------------------------------
+// BUILD INTERVIEW PROGRESSION RESPONSE
+// ------------------------------------------------------------
+
+    private Map<String, Object> buildProgressionResult(
+            Long applicationId,
+            Interview interview,
+            String currentRound,
+            String nextRound,
+            boolean canProceed,
+            String message) {
+
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        result.put("applicationId", applicationId);
+        result.put("candidateName", interview.getCandidateName());
+        result.put("candidateEmail", interview.getCandidateEmail());
+        result.put("vacancyId", interview.getVacancyId());
+        result.put("vacancyTitle", interview.getVacancyTitle());
+
+        result.put(
+                "templateVersionId",
+                interview.getTemplateVersion() == null
+                        ? null
+                        : interview.getTemplateVersion().getId()
+        );
+
+        result.put("currentRound", currentRound);
+        result.put("nextRound", nextRound);
+        result.put("canProceed", canProceed);
+        result.put("message", message);
+
+        return result;
+    }
+
+    // ------------------------------------------------------------
     // GET SINGLE INTERVIEW
     // ------------------------------------------------------------
 
@@ -1581,6 +2054,71 @@ public class InterviewService {
                 : String.join(", ", parts);
     }
 
+
+    // ------------------------------------------------------------
+    // RESOLVE INTERVIEWER BY EMPLOYEE NAME
+    // ------------------------------------------------------------
+
+    private List<UserSummaryDTO> resolveInterviewerByName(
+            String requestedName) {
+
+        if (requestedName == null || requestedName.isBlank()) {
+            throw new BusinessException(
+                    "Interviewer name is required."
+            );
+        }
+
+        String normalizedRequestedName = requestedName.trim()
+                .replaceAll("\\s+", " ")
+                .toLowerCase(Locale.ROOT);
+
+        // Get employees belonging to the current company.
+        String companyRef = authService.getCurrentCompanyRef();
+
+        List<UserSummaryDTO> companyUsers =
+                employeeDirectory.findByCompanyRef(companyRef);
+
+        if (companyUsers == null || companyUsers.isEmpty()) {
+            throw new BusinessException(
+                    "No employees were found in your company."
+            );
+        }
+
+        // Match the complete employee name, ignoring case
+        // and extra spaces.
+        List<UserSummaryDTO> matchingUsers = companyUsers.stream()
+                .filter(Objects::nonNull)
+                .filter(user ->
+                        user.getId() != null
+                                && user.getFullName() != null
+                                && !user.getFullName().isBlank())
+                .filter(user -> user.getFullName()
+                        .trim()
+                        .replaceAll("\\s+", " ")
+                        .toLowerCase(Locale.ROOT)
+                        .equals(normalizedRequestedName))
+                .toList();
+
+        if (matchingUsers.isEmpty()) {
+            throw new BusinessException(
+                    "No employee named '" + requestedName
+                            + "' was found in your company. "
+                            + "Please check the employee's full name."
+            );
+        }
+
+        if (matchingUsers.size() > 1) {
+            throw new BusinessException(
+                    "More than one employee matches the name '"
+                            + requestedName
+                            + "'. Please provide a more specific name."
+            );
+        }
+
+        return matchingUsers;
+    }
+
+
     // ------------------------------------------------------------
     // RESOLVE AND VALIDATE INTERVIEWERS
     // ------------------------------------------------------------
@@ -1769,6 +2307,11 @@ public class InterviewService {
                         ? null
                         : interview.getPhysicalLocation().getId();
 
+        Long templateVersionId =
+                interview.getTemplateVersion() == null
+                        ? null
+                        : interview.getTemplateVersion().getId();
+
         return new InterviewDTO(
                 interview.getId(),
                 interview.getApplicationId(),
@@ -1791,7 +2334,8 @@ public class InterviewService {
                 interview.getCreatedAt(),
                 interview.getUpdatedAt(),
                 interviewerIds,
-                physicalLocationId
+                physicalLocationId,
+                templateVersionId
         );
     }
 

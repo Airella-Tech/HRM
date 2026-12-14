@@ -119,6 +119,8 @@ const mapMessage = (message) => {
     type: mappedType,
     content: message.text || "",
     timestamp: message.timestamp || new Date().toISOString(),
+    pendingActionId: message.pendingActionId || null,
+    needsConfirmation: message.needsConfirmation || false,
   };
 
   if (mappedType === "table") {
@@ -227,13 +229,40 @@ export const chatbotApi = {
     return createWelcomeMessage(role).content;
   },
 
-  // The current backend does not provide an action execution endpoint.
-  async confirmAction() {
-    return {
-      success: false,
-      message:
-        "Action execution is not available yet. The chatbot backend must implement the confirmation and HRM action endpoints first.",
-    };
+  // Confirm a pending action through the backend.
+  async confirmAction(pendingActionId, activeArea = "recruiter") {
+    if (!pendingActionId) {
+      throw new Error("Pending action ID is required.");
+    }
+
+    return request(
+      "/actions/confirm",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          pendingActionId,
+        }),
+      },
+      activeArea,
+    );
+  },
+
+  // Cancel a pending action through the backend.
+  async cancelAction(pendingActionId, activeArea = "recruiter") {
+    if (!pendingActionId) {
+      throw new Error("Pending action ID is required.");
+    }
+
+    return request(
+      "/actions/cancel",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          pendingActionId,
+        }),
+      },
+      activeArea,
+    );
   },
 };
 

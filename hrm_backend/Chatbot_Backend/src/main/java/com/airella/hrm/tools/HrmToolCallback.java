@@ -10,22 +10,35 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.LinkedHashMap;
 
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 
 /** Exposes one HrmTool to the AI, bound to the current user. Created per request. */
 public class HrmToolCallback implements ToolCallback {
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final Logger log =
+            LoggerFactory.getLogger(HrmToolCallback.class);
 
     private final HrmTool tool;
     private final UserContext user;
+    private final String activeArea;
     private final ToolExecutor executor;
     private final ToolRunLog runLog;
     private final ObjectMapper objectMapper;
 
-    public HrmToolCallback(HrmTool tool, UserContext user, ToolExecutor executor,
-                           ToolRunLog runLog, ObjectMapper objectMapper) {
+    public HrmToolCallback(
+            HrmTool tool,
+            UserContext user,
+            String activeArea,
+            ToolExecutor executor,
+            ToolRunLog runLog,
+            ObjectMapper objectMapper
+    ) {
         this.tool = tool;
         this.user = user;
+        this.activeArea = activeArea;
         this.executor = executor;
         this.runLog = runLog;
         this.objectMapper = objectMapper;
@@ -42,12 +55,20 @@ public class HrmToolCallback implements ToolCallback {
 
     @Override
     public String call(String toolInput) {
+        log.info("AI called tool: {}, activeArea: {}, input: {}",
+                tool.name(), activeArea, toolInput);
+
         Map<String, Object> args = parseArgs(toolInput);
-        ToolResult result = executor.run(user, tool, args);
+        ToolResult result = executor.run(user, activeArea, tool, args);
+
+        log.info("Tool completed: {}, needsConfirmation: {}, pendingActionId: {}",
+                tool.name(),
+                result.needsConfirmation(),
+                result.pendingActionId());
+
         runLog.add(result);
         return forModel(result);
     }
-
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         return call(toolInput);

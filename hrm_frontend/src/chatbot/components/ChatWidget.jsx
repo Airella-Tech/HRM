@@ -292,38 +292,124 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-  // The backend does not currently execute confirmed HRM actions.
-  const handleConfirm = async () => {
-    if (isLoading) return;
+  // Confirm a pending action through the backend.
+  const handleConfirm = async (message) => {
+    if (isLoading || !message?.pendingActionId) return;
 
-    const result = await chatbotApi.confirmAction();
+    const requestVersion = requestVersionRef.current;
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-confirmation`,
-        sender: "assistant",
-        type: "text",
-        content: result.message,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    setIsLoading(true);
+
+    try {
+      const result = await chatbotApi.confirmAction(
+        message.pendingActionId,
+        role
+      );
+
+      if (!isCurrentRequest(requestVersion)) return;
+
+      // Remove the confirmation controls after successful processing.
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === message.id
+            ? {
+                ...item,
+                type: "text",
+                needsConfirmation: false,
+                pendingActionId: null,
+              }
+            : item
+        )
+      );
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-confirmation`,
+          sender: "assistant",
+          type: "text",
+          content: result.message || "Action confirmed successfully.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (error) {
+      if (!isCurrentRequest(requestVersion)) return;
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-confirmation-error`,
+          sender: "assistant",
+          type: "error",
+          content: error.message || "Unable to confirm this action.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      if (isCurrentRequest(requestVersion)) {
+        setIsLoading(false);
+      }
+    }
   };
 
-  // Cancellation is currently displayed locally.
-  const handleCancel = async () => {
-    if (isLoading) return;
+  // Cancel a pending action through the backend.
+  const handleCancel = async (message) => {
+    if (isLoading || !message?.pendingActionId) return;
 
-    setMessages((previous) => [
-      ...previous,
-      {
-        id: `${Date.now()}-cancel`,
-        sender: "assistant",
-        type: "text",
-        content: "Action cancelled.",
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    const requestVersion = requestVersionRef.current;
+
+    setIsLoading(true);
+
+    try {
+      const result = await chatbotApi.cancelAction(
+        message.pendingActionId,
+        role
+      );
+
+      if (!isCurrentRequest(requestVersion)) return;
+
+      // Remove the confirmation controls after successful cancellation.
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === message.id
+            ? {
+                ...item,
+                type: "text",
+                needsConfirmation: false,
+                pendingActionId: null,
+              }
+            : item
+        )
+      );
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-cancel`,
+          sender: "assistant",
+          type: "text",
+          content: result.message || "Action cancelled.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (error) {
+      if (!isCurrentRequest(requestVersion)) return;
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-cancel-error`,
+          sender: "assistant",
+          type: "error",
+          content: error.message || "Unable to cancel this action.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      if (isCurrentRequest(requestVersion)) {
+        setIsLoading(false);
+      }
+    }
   };
 
   return (
