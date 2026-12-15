@@ -114,11 +114,8 @@ public class InterviewService {
         Interview interview = new Interview();
         interview.setCompanyId(companyId);
 
-        // Validate and populate the proposed interview details.
         apply(interview, request, companyId);
 
-        // Use the same assigned template and configured duration
-        // as the actual interview creation workflow.
         InterviewTemplateVersion templateVersion =
                 getAssignedTemplateVersion(
                         interview.getVacancyId(),
@@ -127,19 +124,21 @@ public class InterviewService {
 
         interview.setTemplateVersion(templateVersion);
 
-        // Validate progression requirements.
         validateRoundProgression(interview, companyId);
 
-        // Reuse the existing conflict validations.
+        // Resolve interviewer IDs even when the request contains only a name.
+        List<Long> resolvedInterviewerIds =
+                getRequestedInterviewerIds(request);
+
         validateNoInterviewerConflicts(
                 interview,
-                request.interviewerIds(),
+                resolvedInterviewerIds,
                 companyId
         );
 
         validateNoInterviewerApprovedLeave(
                 interview,
-                request.interviewerIds(),
+                resolvedInterviewerIds,
                 companyId
         );
 
@@ -296,15 +295,18 @@ public class InterviewService {
 
         validateRoundProgression(interview, companyId);
 
+        List<Long> resolvedInterviewerIds =
+                getRequestedInterviewerIds(request);
+
         validateNoInterviewerConflicts(
                 interview,
-                request.interviewerIds(),
+                resolvedInterviewerIds,
                 companyId
         );
 
         validateNoInterviewerApprovedLeave(
                 interview,
-                request.interviewerIds(),
+                resolvedInterviewerIds,
                 companyId
         );
 
@@ -420,12 +422,26 @@ public class InterviewService {
 
         List<Long> interviewerIdsToCheck;
 
-        if (request.interviewerIds() != null) {
+        if (request.interviewerIds() != null
+                && !request.interviewerIds().isEmpty()) {
 
-            interviewerIdsToCheck = request.interviewerIds();
+            interviewerIdsToCheck =
+                    getRequestedInterviewerIds(request);
+
+        } else if (blankToNull(request.interviewerName()) != null) {
+
+            interviewerIdsToCheck =
+                    getRequestedInterviewerIds(request);
+
+        } else if (request.interviewerIds() != null) {
+
+            // An explicitly supplied empty list means clear assignments.
+            interviewerIdsToCheck = List.of();
 
         } else {
 
+            // Neither IDs nor a name were supplied.
+            // Preserve the existing assignments for validation.
             interviewerIdsToCheck =
                     assignmentRepository.findByCompanyIdAndInterviewId(
                                     companyId,
@@ -1935,12 +1951,17 @@ public class InterviewService {
         String normalizedType =
                 type.equalsIgnoreCase("online") ? "Online" : "Physical";
 
-        String interviewerName = blankToNull(request.interviewerName());
+        // Resolve interviewers using IDs or the supplied employee name.
+        List<UserSummaryDTO> selectedUsers =
+                resolveRequestedInterviewers(request);
 
-        if (request.interviewerIds() != null) {
+        String interviewerName;
 
-            List<UserSummaryDTO> selectedUsers =
-                    resolveInterviewerUsers(request.interviewerIds());
+        if (selectedUsers.isEmpty()) {
+
+            interviewerName = blankToNull(request.interviewerName());
+
+        } else {
 
             interviewerName = selectedUsers.stream()
                     .map(UserSummaryDTO::getFullName)
@@ -2052,6 +2073,47 @@ public class InterviewService {
         return parts.isEmpty()
                 ? null
                 : String.join(", ", parts);
+    }
+
+    // ------------------------------------------------------------
+// RESOLVE INTERVIEWERS FROM IDS OR EMPLOYEE NAME
+// ------------------------------------------------------------
+
+    private List<UserSummaryDTO> resolveRequestedInterviewers(
+            InterviewRequestDTO request
+    ) {
+        if (request == null) {
+            return List.of();
+        }
+
+        // Explicit interviewer IDs take priority.
+        if (request.interviewerIds() != null
+                && !request.interviewerIds().isEmpty()) {
+            return resolveInterviewerUsers(request.interviewerIds());
+        }
+
+        // If IDs were not supplied, resolve the interviewer by name.
+        String interviewerName = blankToNull(request.interviewerName());
+
+        if (interviewerName != null) {
+            return resolveInterviewerByName(interviewerName);
+        }
+
+        return List.of();
+    }
+
+// ------------------------------------------------------------
+// GET RESOLVED INTERVIEWER IDS
+// ------------------------------------------------------------
+
+    private List<Long> getRequestedInterviewerIds(
+            InterviewRequestDTO request
+    ) {
+        return resolveRequestedInterviewers(request).stream()
+                .map(UserSummaryDTO::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
     }
 
 
@@ -2236,17 +2298,24 @@ public class InterviewService {
         }
     }
 
+    // ------------------------------------------------------------
+// SYNCHRONIZE INTERVIEWER ASSIGNMENTS
+// ------------------------------------------------------------
+
     private void syncAssignments(
             Interview interview,
             InterviewRequestDTO request,
             Long companyId) {
 
-        if (request.interviewerIds() == null) {
+        // Preserve existing assignments when no interviewer information
+        // was supplied in an update request.
+        if (request.interviewerIds() == null
+                && blankToNull(request.interviewerName()) == null) {
             return;
         }
 
         List<UserSummaryDTO> selectedUsers =
-                resolveInterviewerUsers(request.interviewerIds());
+                resolveRequestedInterviewers(request);
 
         syncAssignmentUsers(interview, selectedUsers, companyId);
     }
