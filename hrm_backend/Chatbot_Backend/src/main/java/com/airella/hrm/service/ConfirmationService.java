@@ -79,10 +79,17 @@ public class ConfirmationService {
                 )
                 .orElse(null);
 
+        if (pending == null) {
+            return error(
+                    conversationId,
+                    "This confirmation was not found or you do not have access to it."
+            );
+        }
+
 // Recruitment actions must use /actions/confirm and /actions/cancel.
         if (pending.getToolName() == null
                 || pending.getToolName().isBlank()
-                || pending.getActionType() != null) {
+                || !"TOOL_CONFIRMATION".equals(pending.getActionType())) {
 
             return error(
                     conversationId,

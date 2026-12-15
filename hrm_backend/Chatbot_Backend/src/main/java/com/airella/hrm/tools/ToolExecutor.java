@@ -186,6 +186,8 @@ public class ToolExecutor {
             pending.setUserId(user.userId());
             pending.setActiveArea(activeArea.toUpperCase());
             pending.setUserRole(user.role());
+            pending.setActionType("TOOL_CONFIRMATION");
+            pending.setPayloadJson("{}");
             pending.setToolName(tool.name());
             pending.setArgumentsJson(objectMapper.writeValueAsString(args));
             pending.setSummary(truncate(summary, 500));
