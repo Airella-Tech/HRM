@@ -31,7 +31,19 @@ public record ConversationHistoryResponse(
             String text,
             ToolResult.TableData table,
             ToolResult.Link link,
+            UUID pendingActionId,
             Instant timestamp
     ) {
+        public MessageItem(
+                UUID messageId,
+                MessageSender sender,
+                ChatResponseType type,
+                String text,
+                ToolResult.TableData table,
+                ToolResult.Link link,
+                Instant timestamp
+        ) {
+            this(messageId, sender, type, text, table, link, null, timestamp);
+        }
     }
 }

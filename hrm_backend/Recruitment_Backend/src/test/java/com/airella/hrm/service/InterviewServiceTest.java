@@ -181,9 +181,12 @@ class InterviewServiceTest {
                 )
         ).thenReturn(List.of());
 
+        // Default company employees used when resolving interviewer names.
         lenient().when(
                 employeeDirectory.findByCompanyRef(anyString())
-        ).thenReturn(List.of());
+        ).thenReturn(List.of(
+                createUser(101L, "Interviewer One")
+        ));
 
         lenient().when(
                 interviewRepository.save(any(Interview.class))

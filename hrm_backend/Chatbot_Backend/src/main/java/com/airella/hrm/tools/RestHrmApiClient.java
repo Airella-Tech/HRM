@@ -54,4 +54,45 @@ public class RestHrmApiClient implements HrmApiClient {
                 })
                 .body(JsonNode.class);
     }
+
+    @Override
+    public JsonNode put(Service service, String path, Object body, UserContext user) {
+        return rest.put()
+                .uri(baseUrls.get(service) + path)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + user.jwt())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body == null ? Map.of() : body)
+                .retrieve()
+                .onStatus(s -> s.value() == 401 || s.value() == 403, (req, res) -> {
+                    throw new ToolDeniedException("You are not allowed to do this.");
+                })
+                .body(JsonNode.class);
+    }
+
+    @Override
+    public JsonNode patch(
+            Service service,
+            String path,
+            Object body,
+            UserContext user) {
+
+        return rest.patch()
+                .uri(baseUrls.get(service) + path)
+                .header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + user.jwt()
+                )
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body == null ? Map.of() : body)
+                .retrieve()
+                .onStatus(
+                        s -> s.value() == 401 || s.value() == 403,
+                        (req, res) -> {
+                            throw new ToolDeniedException(
+                                    "You are not allowed to do this."
+                            );
+                        }
+                )
+                .body(JsonNode.class);
+    }
 }

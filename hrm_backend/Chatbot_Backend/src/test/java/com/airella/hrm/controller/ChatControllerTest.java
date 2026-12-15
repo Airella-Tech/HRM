@@ -32,6 +32,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import com.airella.hrm.security.InputGuard;
+import com.airella.hrm.tools.PendingActionService;
 
 import java.net.SocketTimeoutException;
 import java.time.Instant;
@@ -49,6 +50,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 
 @WebMvcTest(ChatController.class)
 @Import({ SecurityConfig.class, JwtService.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class })
@@ -72,6 +74,9 @@ class ChatControllerTest {
     
         @MockitoBean
     private InputGuard inputGuard;
+
+            @MockitoBean
+        private PendingActionService pendingActionService;
 
         @Value("${jwt.secret}")
         private String jwtSecret;
@@ -216,8 +221,8 @@ class ChatControllerTest {
                                 .header(AREA_HEADER, AREA)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"message\":\"Hi\"}"))
-                                .andExpect(status().isBadGateway())
-                                .andExpect(jsonPath("$.status").value(502));
+                                                                .andExpect(status().isServiceUnavailable())
+                                .andExpect(jsonPath("$.status").value(503));
 
                 doThrow(new DataAccessResourceFailureException("jdbc:postgresql://secret"))
                                 .when(chatService).getConversations(any(), eq(AREA_ROLE));

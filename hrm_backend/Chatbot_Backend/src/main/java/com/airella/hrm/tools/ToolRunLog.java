@@ -29,6 +29,18 @@ public class ToolRunLog {
         return null;
     }
 
+    /** The last result that requires user confirmation, or null. */
+    public ToolResult lastConfirmation() {
+        for (int i = results.size() - 1; i >= 0; i--) {
+            if (results.get(i).needsConfirmation()
+                    && results.get(i).pendingActionId() != null) {
+                return results.get(i);
+            }
+        }
+        return null;
+    }
+
+
     public void setPending(UUID id, String summary) {
         this.pendingId = id;
         this.pendingSummary = summary;

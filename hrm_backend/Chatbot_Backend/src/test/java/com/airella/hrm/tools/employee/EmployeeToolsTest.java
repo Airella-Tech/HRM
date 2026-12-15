@@ -62,6 +62,14 @@ class EmployeeToolsTest {
             }
             return MAPPER.createObjectNode().set("data", MAPPER.createObjectNode().put("id", 77));
         }
+                @Override
+        public JsonNode patch(Service service, String path, Object body, UserContext user) {
+            throw new UnsupportedOperationException("patch is not used by these tests");
+        }
+                @Override
+        public JsonNode put(Service service, String path, Object body, UserContext user) {
+            throw new UnsupportedOperationException("put is not used by these tests");
+        }
     }
 
     private static Map<String, Object> leaveArgs() {

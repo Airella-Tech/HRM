@@ -1,4 +1,3 @@
-
 import { getRoleConfig } from "../utils/mockResponses";
 
 const CHATBOT_API_URL =
@@ -48,10 +47,7 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
       const errorData = await response.json();
 
       message =
-        errorData.message ||
-        errorData.error ||
-        errorData.detail ||
-        message;
+        errorData.message || errorData.error || errorData.detail || message;
     } catch {
       message = response.statusText || message;
     }
@@ -66,7 +62,8 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
 
     if (response.status === 503) {
       throw new Error(
-        "The chatbot could not verify your area access. Please try again later."
+        message ||
+          "The chatbot service is temporarily unavailable. Please try again later.",
       );
     }
 
@@ -122,6 +119,8 @@ const mapMessage = (message) => {
     type: mappedType,
     content: message.text || "",
     timestamp: message.timestamp || new Date().toISOString(),
+    pendingActionId: message.pendingActionId || null,
+    needsConfirmation: message.needsConfirmation || false,
   };
 
   if (mappedType === "table") {
@@ -146,13 +145,17 @@ const mapMessage = (message) => {
   // A confirmation card can only be answered while the backend still holds
   // its pending action. The id is only sent with a live reply; messages
   // loaded from history have no id, so their buttons are not shown.
-  if (mappedType === "confirmation") {
-    if (message.confirmationId) {
-      mappedMessage.confirmationId = message.confirmationId;
-    } else {
-      mappedMessage.confirmationStatus = "inactive";
-    }
+if (mappedType === "confirmation") {
+  if (message.pendingActionId) {
+    mappedMessage.pendingActionId = message.pendingActionId;
+    mappedMessage.confirmationStatus = "pending";
+  } else if (message.confirmationId) {
+    mappedMessage.confirmationId = message.confirmationId;
+    mappedMessage.confirmationStatus = "pending";
+  } else {
+    mappedMessage.confirmationStatus = "inactive";
   }
+}
 
   return mappedMessage;
 };
@@ -188,7 +191,7 @@ export const chatbotApi = {
     const data = await request(
       `/history/${encodeURIComponent(conversationId)}`,
       {},
-      activeArea
+      activeArea,
     );
 
     return {
@@ -212,7 +215,7 @@ export const chatbotApi = {
           message,
         }),
       },
-      activeArea
+      activeArea,
     );
 
     return {
@@ -231,7 +234,7 @@ export const chatbotApi = {
       {
         method: "DELETE",
       },
-      activeArea
+      activeArea,
     );
   },
 
@@ -247,38 +250,75 @@ export const chatbotApi = {
     return createWelcomeMessage(role).content;
   },
 
-  // Confirm or cancel an action the backend is waiting on.
-  // POST /api/chat/confirm  { conversationId, confirmationId, confirmed }
-  // The confirmationId always comes from the backend reply; it is never made up here.
+
+  // Confirm an action through the backend.
   async confirmAction(
-    { conversationId = null, confirmationId, confirmed },
+    {
+      pendingActionId = null,
+      conversationId = null,
+      confirmationId = null,
+      confirmed = true,
+    },
     activeArea = "employee"
   ) {
-    if (!confirmationId) {
-      throw new Error("This request can no longer be confirmed. Please ask again.");
+    // Recruitment pending-action confirmation.
+    if (pendingActionId) {
+      return request(
+        "/actions/confirm",
+        {
+          method: "POST",
+          body: JSON.stringify({ pendingActionId }),
+        },
+        activeArea
+      );
     }
 
-    const data = await request(
-      "/confirm",
+    // Employee, HR and Admin confirmation.
+    if (confirmationId) {
+      const data = await request(
+        "/confirm",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            conversationId,
+            confirmationId,
+            confirmed: Boolean(confirmed),
+          }),
+        },
+        activeArea
+      );
+
+      return {
+        ...mapMessage({
+          ...data,
+          sender: "ASSISTANT",
+        }),
+        conversationId: data.conversationId,
+      };
+    }
+
+    throw new Error("Confirmation ID is required.");
+  },
+
+  
+  // Cancel a recruitment pending action.
+  async cancelAction(pendingActionId, activeArea = "recruiter") {
+    if (!pendingActionId) {
+      throw new Error("Pending action ID is required.");
+    }
+
+    return request(
+      "/actions/cancel",
       {
         method: "POST",
-        body: JSON.stringify({
-          conversationId,
-          confirmationId,
-          confirmed: Boolean(confirmed),
-        }),
+        body: JSON.stringify({ pendingActionId }),
       },
       activeArea
     );
-
-    return {
-      ...mapMessage({
-        ...data,
-        sender: "ASSISTANT",
-      }),
-      conversationId: data.conversationId,
-    };
   },
 };
 
 export default chatbotApi;
+
+
+

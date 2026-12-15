@@ -8,6 +8,7 @@ import com.airella.hrm.dto.InterviewerAssignmentRequestDTO;
 import com.airella.hrm.dto.InterviewStatusUpdateDTO;
 import com.airella.hrm.dto.InterviewRoundDecisionDTO;
 import com.airella.hrm.dto.InterviewRoundDecisionRequestDTO;
+import com.airella.hrm.dto.InterviewConflictCheckRequestDTO;
 
 import com.airella.hrm.service.InterviewService;
 import com.airella.hrm.service.InterviewRoundDecisionService;
@@ -21,6 +22,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+
+
 
 @RestController
 @RequestMapping("/api/recruitment/interviews")
@@ -57,6 +61,44 @@ public class InterviewController {
     }
 
     // ------------------------------------------------------------
+// VALIDATE INTERVIEW SCHEDULE
+// POST /api/recruitment/interviews/validate
+// ------------------------------------------------------------
+
+    @PostMapping("/validate")
+    @PreAuthorize("@perm.has('INTERVIEW_SCHEDULE')")
+    public ResponseEntity<ApiResponse<String>> validateSchedule(
+            @Valid @RequestBody InterviewRequestDTO request) {
+
+        interviewService.validateSchedule(request);
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        "Interview schedule is valid. No scheduling conflicts found.",
+                        "Interview validation completed successfully"
+                )
+        );
+    }
+
+    // ------------------------------------------------------------
+    // CHECK INTERVIEW SCHEDULING CONFLICTS (READ-ONLY)
+    // POST /api/recruitment/interviews/check-conflicts
+    // ------------------------------------------------------------
+
+    @PostMapping("/check-conflicts")
+    @PreAuthorize(CAN_VIEW_INTERVIEWS)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> checkScheduleConflicts(
+            @Valid @RequestBody InterviewConflictCheckRequestDTO request) {
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        interviewService.checkScheduleConflicts(request),
+                        "Interview scheduling conflicts checked successfully"
+                )
+        );
+    }
+
+    // ------------------------------------------------------------
     // GET ALL INTERVIEWS
     // ------------------------------------------------------------
 
@@ -85,6 +127,24 @@ public class InterviewController {
                 ApiResponse.success(
                         interviewService.getMyAssignedInterviews(),
                         "Assigned interviews retrieved successfully"
+                )
+        );
+    }
+
+    // ------------------------------------------------------------
+    // CHECK INTERVIEW ROUND PROGRESSION BY APPLICATION ID
+    // GET /api/recruitment/interviews/progression/{applicationId}
+    // ------------------------------------------------------------
+
+    @GetMapping("/progression/{applicationId}")
+    @PreAuthorize(CAN_VIEW_INTERVIEWS)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> checkProgression(
+            @PathVariable Long applicationId) {
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        interviewService.checkProgression(applicationId),
+                        "Interview progression checked successfully"
                 )
         );
     }

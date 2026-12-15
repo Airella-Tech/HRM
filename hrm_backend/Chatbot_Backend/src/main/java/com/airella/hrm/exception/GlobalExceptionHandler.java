@@ -106,15 +106,29 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), null);
     }
 
+
     @ExceptionHandler(GeminiServiceException.class)
     public ResponseEntity<ErrorResponse> handleGeminiFailure(GeminiServiceException ex) {
+
         if (isTimeout(ex)) {
             log.error("Gemini request timed out: {}", ex.getMessage());
-            return build(HttpStatus.GATEWAY_TIMEOUT, "AI service timed out. Please try again.", null);
+
+            return build(
+                    HttpStatus.GATEWAY_TIMEOUT,
+                    "AI service timed out. Please try again.",
+                    null
+            );
         }
+
         log.error("Gemini provider failure: {}", ex.getMessage(), ex);
-        return build(HttpStatus.BAD_GATEWAY, "AI service is temporarily unavailable. Please try again.", null);
+
+        return build(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "AI assistant is temporarily unavailable. Please try again in a few moments.",
+                null
+        );
     }
+
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
