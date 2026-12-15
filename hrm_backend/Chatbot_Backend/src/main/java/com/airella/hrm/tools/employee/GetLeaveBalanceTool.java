@@ -6,7 +6,7 @@ import com.airella.hrm.tools.HrmTool;
 import com.airella.hrm.tools.RiskLevel;
 import com.airella.hrm.tools.ToolResult;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Component; //test
 
 import java.util.ArrayList;
 import java.util.List;
