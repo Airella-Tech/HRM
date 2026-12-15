@@ -63,8 +63,9 @@ class GetLeaveBalanceToolTest {
                 assertThat(tool.description()).doesNotContainIgnoringCase("mock");
 
                 ToolRegistry registry = new ToolRegistry(List.of(tool));
-                assertThat(registry.toolsFor(employee)).containsExactly(tool);
-                assertThat(registry.toolsFor(hrUser)).isEmpty();
+                assertThat(registry.toolsFor(employee, "EMPLOYEE")).containsExactly(tool);
+                assertThat(registry.toolsFor(hrUser, "HR")).isEmpty();
+                
         }
 
         @Test

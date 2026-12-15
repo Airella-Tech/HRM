@@ -95,7 +95,7 @@ class HrmToolCallbackTest {
     }
 
     private HrmToolCallback mockedCallback(HrmTool tool, UserContext user) {
-        return new HrmToolCallback(tool, user, executor, runLog, mapper);
+        return new HrmToolCallback(tool, user, user == employee ? "EMPLOYEE" : "HR", executor, runLog, mapper);
     }
 
 
@@ -109,7 +109,7 @@ class HrmToolCallbackTest {
     @Test
     void plainTextResultIsReturnedAsValidJson() throws Exception {
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("unused"), null);
-        when(executor.run(any(), any(), any()))
+        when(executor.run(any(), any(), any(), any()))
                 .thenReturn(ToolResult.text("There are no pending leave requests right now."));
 
         String output = mockedCallback(tool, hr).call("{}");
@@ -129,7 +129,7 @@ class HrmToolCallbackTest {
                 new ToolResult.TableData(List.of("ID", "Employee"), List.of(List.of("11", "Kasun"))),
                 null);
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), table, null);
-        when(executor.run(any(), any(), any())).thenReturn(table);
+        when(executor.run(any(), any(), any(), any())).thenReturn(table);
 
         String output = mockedCallback(tool, hr).call("{}");
 
@@ -147,13 +147,13 @@ class HrmToolCallbackTest {
     @Test
     void actionToolsPrepareConfirmationWithoutExecutingWrite() throws Exception {
         HrmTool actionTool = new StubTool(RiskLevel.ACTION, Set.of("HR_MANAGER"), null, null);
-        when(executor.prepareAction(eq(hr), eq(actionTool), any(), eq(runLog)))
+        when(executor.prepareAction(eq(hr), eq("HR"), eq(actionTool), any(), eq(runLog)))
                 .thenReturn(ToolResult.confirm("Approve leave #11 for Kasun"));
 
         String output = mockedCallback(actionTool, hr).call("{\"leaveId\":11}");
 
 
-        verify(executor).prepareAction(eq(hr), eq(actionTool), any(), eq(runLog));
+        verify(executor).prepareAction(eq(hr), eq("HR"), eq(actionTool), any(), eq(runLog));
         Map<String, Object> parsed = parseLikeGoogleGenAi(output);
         assertThat((String) parsed.get("result"))
                 .contains("Approve leave #11 for Kasun")
@@ -164,7 +164,7 @@ class HrmToolCallbackTest {
     @Test
     void garbageArgumentsAreIgnoredInsteadOfFailing() throws Exception {
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("ok"), null);
-        when(executor.run(any(), any(), any())).thenReturn(ToolResult.text("ok"));
+        when(executor.run(any(), any(), any(), any())).thenReturn(ToolResult.text("ok"));
 
         String output = mockedCallback(tool, hr).call("not json at all");
 
@@ -176,7 +176,7 @@ class HrmToolCallbackTest {
     @Test
     void handlesEmptyOrNullTextAndNullToolResultSafelyAsValidJson() throws Exception {
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("EMPLOYEE"), ToolResult.text(""), null);
-        when(executor.run(any(), any(), any())).thenReturn(ToolResult.text(""));
+        when(executor.run(any(), any(), any(), any())).thenReturn(ToolResult.text(""));
         HrmToolCallback callback = mockedCallback(tool, employee);
 
         Map<String, Object> emptyParsed = parseLikeGoogleGenAi(callback.call("{}"));
@@ -199,7 +199,7 @@ class HrmToolCallbackTest {
         HrmTool failingTool = new StubTool(
                 RiskLevel.READ, Set.of("EMPLOYEE"), null,
                 new IllegalStateException("downstream connection refused"));
-        HrmToolCallback callback = new HrmToolCallback(failingTool, employee, realExecutor, runLog, mapper);
+        HrmToolCallback callback = new HrmToolCallback(failingTool, employee, "EMPLOYEE", realExecutor, runLog, mapper);
 
         String responseJson = callback.call("{}");
         Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
@@ -218,9 +218,9 @@ class HrmToolCallbackTest {
                 .thenThrow(new JsonProcessingException("boom") {
                 });
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("EMPLOYEE"), ToolResult.text("OK"), null);
-        when(executor.run(eq(employee), eq(tool), any())).thenReturn(ToolResult.text("OK"));
+        when(executor.run(eq(employee), eq("EMPLOYEE"), eq(tool), any())).thenReturn(ToolResult.text("OK"));
 
-        HrmToolCallback callback = new HrmToolCallback(tool, employee, executor, runLog, brokenMapper);
+        HrmToolCallback callback = new HrmToolCallback(tool, employee, "EMPLOYEE", executor, runLog, brokenMapper);
         String responseJson = callback.call("");
         Map<String, Object> parsed = parseLikeGoogleGenAi(responseJson);
 
@@ -232,7 +232,7 @@ class HrmToolCallbackTest {
     @Test
     void stopsAfterTooManyToolCallsInOneMessage() throws Exception {
         HrmTool tool = new StubTool(RiskLevel.READ, Set.of("HR_MANAGER"), ToolResult.text("ok"), null);
-        when(executor.run(any(), any(), any())).thenReturn(ToolResult.text("ok"));
+        when(executor.run(any(), any(), any(), any())).thenReturn(ToolResult.text("ok"));
         HrmToolCallback callback = mockedCallback(tool, hr);
 
         for (int i = 0; i < 5; i++) {
@@ -241,6 +241,6 @@ class HrmToolCallbackTest {
         String sixth = callback.call("{}");
 
         assertThat(mapper.readTree(sixth).get("result").asText()).contains("Too many tool calls");
-        verify(executor, times(5)).run(any(), any(), any());
+        verify(executor, times(5)).run(any(), any(), any(), any());
     }
 }
