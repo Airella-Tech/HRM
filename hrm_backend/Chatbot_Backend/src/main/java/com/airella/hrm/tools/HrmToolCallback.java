@@ -116,7 +116,7 @@ public class HrmToolCallback implements ToolCallback {
      * Returns JSON for the AI model. The frontend renders the real
      * confirmation or table separately.
      */
-    private String forModel(ToolResult result) {
+        String forModel(ToolResult result) {
         Map<String, Object> out = new LinkedHashMap<>();
 
         if (result == null) {

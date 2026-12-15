@@ -5,6 +5,7 @@ import com.airella.hrm.dto.ChatResponseType;
 import com.airella.hrm.dto.ConfirmActionRequest;
 import com.airella.hrm.entity.AuditLog;
 import com.airella.hrm.entity.PendingAction;
+import com.airella.hrm.entity.PendingActionStatus;
 import com.airella.hrm.repository.ChatMessageRepository;
 import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.repository.PendingActionRepository;
@@ -54,12 +55,19 @@ class ConfirmationServiceTest {
         PendingAction p = new PendingAction();
         p.setId(pendingId);
         p.setUserId(2L);
+        p.setActiveArea("HR");
         p.setUserRole("HR_MANAGER");
+        p.setActionType("TOOL_CONFIRMATION");
         p.setToolName("approve_leave");
         p.setArgumentsJson("{\"leaveId\":11}");
         p.setSummary("Approve leave 11?");
         p.setExpiresAt(expiresAt);
         return p;
+    }
+
+    private void ownedPending(PendingAction p) {
+        when(pendingActionRepository.findOwnedActionForUpdate(pendingId, 2L, "HR"))
+                .thenReturn(Optional.of(p));
     }
 
     private ConfirmActionRequest request(boolean confirmed) {
@@ -68,71 +76,80 @@ class ConfirmationServiceTest {
 
     @Test
     void confirmRunsTheToolOnce() {
-        when(pendingActionRepository.findByIdAndUserId(pendingId, 2L))
-                .thenReturn(Optional.of(pending(Instant.now().plusSeconds(300))));
-        when(pendingActionRepository.transition(eq(pendingId), eq(PendingAction.Status.PENDING),
-                eq(PendingAction.Status.CONFIRMED), any(Instant.class))).thenReturn(1);
+        ownedPending(pending(Instant.now().plusSeconds(300)));
+        when(pendingActionRepository.transition(eq(pendingId), eq(PendingActionStatus.PENDING),
+                eq(PendingActionStatus.CONFIRMED), any(Instant.class))).thenReturn(1);
         HrmTool tool = mock(HrmTool.class);
         when(toolRegistry.find("approve_leave")).thenReturn(Optional.of(tool));
-        when(toolExecutor.run(eq(hr), eq(tool), any())).thenReturn(ToolResult.text("Leave approved."));
+        when(toolExecutor.run(eq(hr), eq("HR"), eq(tool), any())).thenReturn(ToolResult.text("Leave approved."));
 
         ChatMessageResponse response = service().resolve(hr, "HR", request(true));
 
         assertThat(response.type()).isEqualTo(ChatResponseType.INFORMATION);
         assertThat(response.text()).isEqualTo("Leave approved.");
-        verify(toolExecutor).run(eq(hr), eq(tool), any());
+        verify(toolExecutor).run(eq(hr), eq("HR"), eq(tool), any());
         verify(auditService).record(eq(hr), eq("approve_leave"), any(),
                 eq(AuditLog.Outcome.CONFIRMED), any());
     }
 
     @Test
     void cancelNeverRunsTheTool() {
-        when(pendingActionRepository.findByIdAndUserId(pendingId, 2L))
-                .thenReturn(Optional.of(pending(Instant.now().plusSeconds(300))));
-        when(pendingActionRepository.transition(eq(pendingId), eq(PendingAction.Status.PENDING),
-                eq(PendingAction.Status.CANCELLED), any(Instant.class))).thenReturn(1);
+        ownedPending(pending(Instant.now().plusSeconds(300)));
+        when(pendingActionRepository.transition(eq(pendingId), eq(PendingActionStatus.PENDING),
+                eq(PendingActionStatus.CANCELLED), any(Instant.class))).thenReturn(1);
 
         ChatMessageResponse response = service().resolve(hr, "HR", request(false));
 
         assertThat(response.text()).contains("cancelled");
-        verify(toolExecutor, never()).run(any(), any(), any());
+        verify(toolExecutor, never()).run(any(), any(), any(), any());
         verify(auditService).record(eq(hr), eq("approve_leave"), any(),
                 eq(AuditLog.Outcome.CANCELLED), any());
     }
 
     @Test
     void alreadyHandledRequestIsNotRunAgain() {
-        when(pendingActionRepository.findByIdAndUserId(pendingId, 2L))
-                .thenReturn(Optional.of(pending(Instant.now().plusSeconds(300))));
-        when(pendingActionRepository.transition(eq(pendingId), eq(PendingAction.Status.PENDING),
-                eq(PendingAction.Status.CONFIRMED), any(Instant.class))).thenReturn(0);
+        ownedPending(pending(Instant.now().plusSeconds(300)));
+        when(pendingActionRepository.transition(eq(pendingId), eq(PendingActionStatus.PENDING),
+                eq(PendingActionStatus.CONFIRMED), any(Instant.class))).thenReturn(0);
 
         ChatMessageResponse response = service().resolve(hr, "HR", request(true));
 
         assertThat(response.type()).isEqualTo(ChatResponseType.ERROR);
-        verify(toolExecutor, never()).run(any(), any(), any());
+        verify(toolExecutor, never()).run(any(), any(), any(), any());
     }
 
     @Test
     void expiredRequestIsRefused() {
-        when(pendingActionRepository.findByIdAndUserId(pendingId, 2L))
-                .thenReturn(Optional.of(pending(Instant.now().minusSeconds(5))));
+        ownedPending(pending(Instant.now().minusSeconds(5)));
 
         ChatMessageResponse response = service().resolve(hr, "HR", request(true));
 
         assertThat(response.type()).isEqualTo(ChatResponseType.ERROR);
         assertThat(response.text()).contains("expired");
-        verify(toolExecutor, never()).run(any(), any(), any());
+        verify(toolExecutor, never()).run(any(), any(), any(), any());
     }
 
     @Test
-    void someoneElsesRequestIsNotFound() {
-        UserContext other = new UserContext("jwt", 99L, "other@test.com", "HR_MANAGER");
-        when(pendingActionRepository.findByIdAndUserId(pendingId, 99L)).thenReturn(Optional.empty());
+    void someoneElsesOrOtherAreaConfirmationIsNotFound() {
+        when(pendingActionRepository.findOwnedActionForUpdate(pendingId, 2L, "HR"))
+                .thenReturn(Optional.empty());
 
-        ChatMessageResponse response = service().resolve(other, "HR", request(true));
+        ChatMessageResponse response = service().resolve(hr, "HR", request(true));
 
         assertThat(response.type()).isEqualTo(ChatResponseType.ERROR);
-        verify(toolExecutor, never()).run(any(), any(), any());
+        assertThat(response.text()).contains("not found");
+        verify(toolExecutor, never()).run(any(), any(), any(), any());
+    }
+
+    @Test
+    void recruitmentStyleActionIsNotAvailableThroughThisEndpoint() {
+        PendingAction recruitment = pending(Instant.now().plusSeconds(300));
+        recruitment.setActionType("RECRUITMENT_ACTION");
+        ownedPending(recruitment);
+
+        ChatMessageResponse response = service().resolve(hr, "HR", request(true));
+
+        assertThat(response.type()).isEqualTo(ChatResponseType.ERROR);
+        verify(toolExecutor, never()).run(any(), any(), any(), any());
     }
 }
