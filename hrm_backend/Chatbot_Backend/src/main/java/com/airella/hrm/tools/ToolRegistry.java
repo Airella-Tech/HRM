@@ -26,9 +26,24 @@ public class ToolRegistry {
     }
 
     /** Only the tools this user's role may use, so the AI never even sees the rest. */
-    public List<HrmTool> toolsFor(UserContext user) {
+    public List<HrmTool> toolsFor(UserContext user, String activeArea) {
+        if (user == null || activeArea == null || activeArea.isBlank()) {
+            return List.of();
+        }
+
+        String area = activeArea.trim().toUpperCase();
+
         return tools.values().stream()
-                .filter(t -> roleAllowed(t, user))
+                .filter(tool -> {
+                    boolean recruitmentTool = tool.allowedRoles().stream()
+                            .anyMatch(role -> role.equalsIgnoreCase("RECRUITER"));
+
+                    if ("RECRUITER".equals(area)) {
+                        return recruitmentTool;
+                    }
+
+                    return !recruitmentTool && roleAllowed(tool, user);
+                })
                 .toList();
     }
 

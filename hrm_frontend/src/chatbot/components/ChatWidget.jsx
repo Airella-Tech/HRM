@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
 
@@ -48,7 +47,7 @@ function ChatWidget({ role = "employee" }) {
     (requestVersion) =>
       requestVersionRef.current === requestVersion &&
       currentRoleRef.current === role,
-    [role]
+    [role],
   );
 
   // Refresh conversations only for the currently selected area.
@@ -62,7 +61,7 @@ function ChatWidget({ role = "employee" }) {
 
       return history;
     },
-    [role, isCurrentRequest]
+    [role, isCurrentRequest],
   );
 
   // Start a new empty conversation.
@@ -96,7 +95,7 @@ function ChatWidget({ role = "employee" }) {
     try {
       const conversation = await chatbotApi.getConversation(
         conversationId,
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -129,7 +128,7 @@ function ChatWidget({ role = "employee" }) {
         if (history.length > 0) {
           const conversation = await chatbotApi.getConversation(
             history[0].id,
-            role
+            role,
           );
 
           if (!isCurrentRequest(requestVersion)) return;
@@ -193,7 +192,7 @@ function ChatWidget({ role = "employee" }) {
         if (history.length > 0) {
           const latestConversation = await chatbotApi.getConversation(
             history[0].id,
-            role
+            role,
           );
 
           if (!isActive()) return;
@@ -257,7 +256,7 @@ function ChatWidget({ role = "employee" }) {
       const response = await chatbotApi.sendMessage(
         message,
         activeConversationId,
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
@@ -292,42 +291,120 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-  // Update one message in place (used to show a confirmation card's state).
+  // Update one message in place.
   const updateMessage = (messageId, changes) => {
     setMessages((previous) =>
       previous.map((item) =>
-        item.id === messageId ? { ...item, ...changes } : item
-      )
+        item.id === messageId ? { ...item, ...changes } : item,
+      ),
     );
   };
 
-  // Send the user's Yes / No for a confirmation card to the backend.
-  // The backend runs the action only for Yes, only once, and only for its owner.
+  // Handle confirmation cards from both chatbot implementations.
+  const handleConfirm = async (message) => {
+    if (isLoading || !message) return;
+    const requestVersion = requestVersionRef.current;
+
+    // Recruitment pending-action confirmation.
+    if (message.pendingActionId && role === "recruiter") {
+      setIsLoading(true);
+
+      try {
+        const result = await chatbotApi.confirmAction(
+          { pendingActionId: message.pendingActionId },
+          role,
+        );
+
+        if (!isCurrentRequest(requestVersion)) return;
+
+        updateMessage(message.id, {
+          type: "text",
+          needsConfirmation: false,
+          pendingActionId: null,
+        });
+
+        setMessages((previous) => [
+          ...previous,
+          {
+            id: `${Date.now()}-confirmation`,
+            sender: "assistant",
+            type: "text",
+            content:
+              result?.message ||
+              result?.text ||
+              "Action confirmed successfully.",
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+
+        await refreshConversations(requestVersion);
+      } catch (error) {
+        if (!isCurrentRequest(requestVersion)) return;
+
+        console.error("Chatbot confirmation error:", error);
+
+        setMessages((previous) => [
+          ...previous,
+          {
+            id: `${Date.now()}-confirmation-error`,
+            sender: "assistant",
+            type: "error",
+            content: error.message || "Unable to confirm this action.",
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } finally {
+        if (isCurrentRequest(requestVersion)) {
+          setIsLoading(false);
+        }
+      }
+
+      return;
+    }
+
+    // Employee / HR / Admin confirmation-card flow.
+    if (!(message.confirmationId || message.pendingActionId)) return;
+
+    await resolveConfirmation(message, true);
+  };
+
+  // Handle Yes / No confirmation cards.
   const resolveConfirmation = async (message, confirmed) => {
-    if (!message || isLoading) return;
+    if (
+      !message ||
+      isLoading ||
+      !(message.confirmationId || message.pendingActionId)
+    )
+      return;
 
     const status = message.confirmationStatus || "pending";
 
-    if (status !== "pending" || !message.confirmationId) return;
+    if (status !== "pending") return;
 
     const requestVersion = requestVersionRef.current;
 
-    updateMessage(message.id, { confirmationStatus: "processing" });
+    updateMessage(message.id, {
+      confirmationStatus: "processing",
+    });
+
     setIsLoading(true);
 
     try {
       const response = await chatbotApi.confirmAction(
         {
           conversationId: message.conversationId || activeConversationId,
-          confirmationId: message.confirmationId,
+          confirmationId: message.confirmationId || message.pendingActionId,
           confirmed,
         },
-        role
+        role,
       );
 
       if (!isCurrentRequest(requestVersion)) return;
 
       updateMessage(message.id, {
+        type: "text",
+        needsConfirmation: false,
+        pendingActionId: null,
         confirmationStatus:
           response.type === "error"
             ? "failed"
@@ -336,7 +413,6 @@ function ChatWidget({ role = "employee" }) {
               : "cancelled",
       });
 
-      // Show exactly what the backend answered.
       setMessages((previous) => [...previous, response]);
 
       await refreshConversations(requestVersion);
@@ -345,9 +421,9 @@ function ChatWidget({ role = "employee" }) {
 
       console.error("Chatbot confirmation error:", error);
 
-      // The request may not have reached the backend, so allow another try.
-      // If it did, the backend answers "already handled" and nothing runs twice.
-      updateMessage(message.id, { confirmationStatus: "pending" });
+      updateMessage(message.id, {
+        confirmationStatus: "pending",
+      });
 
       setMessages((previous) => [
         ...previous,
@@ -355,7 +431,7 @@ function ChatWidget({ role = "employee" }) {
           id: `${Date.now()}-confirmation-error`,
           sender: "assistant",
           type: "error",
-          content: error.message || "Sorry, something went wrong.",
+          content: error.message || "Unable to process this confirmation.",
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -366,9 +442,73 @@ function ChatWidget({ role = "employee" }) {
     }
   };
 
-  const handleConfirm = (message) => resolveConfirmation(message, true);
+  // Cancel a Recruitment pending action.
+  const handleCancel = async (message) => {
+    if (isLoading || !message) return;
 
-  const handleCancel = (message) => resolveConfirmation(message, false);
+    const requestVersion = requestVersionRef.current;
+
+    // Employee / HR / Admin confirmation cards use the same
+    // confirmation endpoint with confirmed=false.
+    if (
+      role !== "recruiter" &&
+      (message.confirmationId || message.pendingActionId)
+    ) {
+      await resolveConfirmation(message, false);
+      return;
+    }
+
+    if (!message.pendingActionId) return;
+
+    setIsLoading(true);
+
+    try {
+      const result = await chatbotApi.cancelAction(
+        message.pendingActionId,
+        role,
+      );
+
+      if (!isCurrentRequest(requestVersion)) return;
+
+      updateMessage(message.id, {
+        type: "text",
+        needsConfirmation: false,
+        pendingActionId: null,
+      });
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-cancel`,
+          sender: "assistant",
+          type: "text",
+          content: result?.message || result?.text || "Action cancelled.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+
+      await refreshConversations(requestVersion);
+    } catch (error) {
+      if (!isCurrentRequest(requestVersion)) return;
+
+      console.error("Chatbot cancellation error:", error);
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-cancel-error`,
+          sender: "assistant",
+          type: "error",
+          content: error.message || "Unable to cancel this action.",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      if (isCurrentRequest(requestVersion)) {
+        setIsLoading(false);
+      }
+    }
+  };
 
   return (
     <>

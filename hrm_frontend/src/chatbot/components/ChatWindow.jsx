@@ -21,6 +21,7 @@ function ChatWindow({
   conversations = [],
   activeConversationId,
   isLoading = false,
+  confirmationDisabled = false,
   onClose,
   onSend,
   onClear,
@@ -171,6 +172,7 @@ function ChatWindow({
                 assistantName={assistantName}
                 onConfirm={onConfirm}
                 onCancel={onCancel}
+                confirmationDisabled={isLoading || confirmationDisabled}
               />
             ))}
 
