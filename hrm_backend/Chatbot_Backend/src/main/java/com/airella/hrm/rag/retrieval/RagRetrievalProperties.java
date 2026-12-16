@@ -19,6 +19,9 @@ public class RagRetrievalProperties {
     /** Hard upper limit, so nobody can ask for the whole database. */
     private int maxTopK = 10;
 
-    /** Chunks less similar than this (0 to 1, cosine) are dropped. Tune with real questions. */
-    private double minSimilarity = 0.55;
+        /** Chunks less similar than this (0 to 1, cosine) are dropped. Measured: right answers ~0.70+, unrelated ~0.55 or less. */
+    private double minSimilarity = 0.62;
+
+    /** Also drop chunks scoring more than this below the best match, so weak neighbours are not sent to the AI. */
+    private double maxScoreGap = 0.06;
 }

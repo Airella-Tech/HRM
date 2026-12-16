@@ -114,8 +114,11 @@ public class DocumentRetrievalService {
                     rs.getDouble("similarity"));
         });
 
+                // The query returns best first, so the first row is the best match.
+        double best = found.isEmpty() ? 0 : found.get(0).score();
         List<RetrievedChunk> results = found.stream()
                 .filter(chunk -> chunk.score() >= props.getMinSimilarity())
+                .filter(chunk -> chunk.score() >= best - props.getMaxScoreGap())
                 .toList();
 
         audit(user, activeArea, text, results);
