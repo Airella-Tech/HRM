@@ -97,4 +97,15 @@ class DocumentRetrievalServiceTest {
                 .isInstanceOf(VectorStoreUnavailableException.class);
         verifyNoInteractions(embeddingService);
     }
+        @Test
+    void chunksFarBelowTheBestMatchAreDropped() {
+        when(embeddingService.embedQuery(anyString())).thenReturn(new float[]{0.1f});
+        when(jdbc.query(anyString(), any(PreparedStatementSetter.class),
+                ArgumentMatchers.<RowMapper<RetrievedChunk>>any()))
+                .thenReturn(List.of(chunk(0.80), chunk(0.78), chunk(0.70)));
+
+        List<RetrievedChunk> result = service().retrieve(employee, "EMPLOYEE", "How many leave days?");
+
+        assertThat(result).extracting(RetrievedChunk::score).containsExactly(0.80, 0.78);
+    }
 }
