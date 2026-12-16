@@ -2289,6 +2289,7 @@ const HRDashboard = () => {
     { name: "Payroll", icon: DollarSign, path: "/hr/payslip" },
     { name: "Reports", icon: BarChart3, path: "/hr/report" },
     { name: "Notifications", icon: Bell, path: "/hr/notifications" },
+    { name: "Documents", icon: FileText, path: "/hr/documents" },
     {
       name: "Roles & Permissions",
       icon: ShieldCheck,
