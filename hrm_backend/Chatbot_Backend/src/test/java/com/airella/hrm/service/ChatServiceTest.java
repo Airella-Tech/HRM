@@ -28,6 +28,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Pageable;
 import com.airella.hrm.tools.ToolExecutor;
 import com.airella.hrm.tools.ToolRegistry;
+import com.airella.hrm.rag.retrieval.DocumentRetrievalService;
+import com.airella.hrm.rag.retrieval.RetrievedChunk;
+import com.airella.hrm.dto.RagSourceReference;
 
 import java.time.Instant;
 import java.util.List;
@@ -78,6 +81,9 @@ class ChatServiceTest {
     @Mock
     private ToolExecutor toolExecutor;
 
+    @Mock
+    private DocumentRetrievalService documentRetrievalService;
+
     @BeforeEach
     void setUp() {
         chatService = new ChatService(
@@ -87,7 +93,8 @@ class ChatServiceTest {
                 chatClientProvider,
                 new ObjectMapper(),
                 toolRegistry,
-                toolExecutor
+                toolExecutor,
+                documentRetrievalService
         );
         employeeUser = new UserContext("jwt-token", 7L, "emp@test.com", "EMPLOYEE");
     }
@@ -134,6 +141,258 @@ class ChatServiceTest {
         assertThat(savedMsgs.get(0).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.USER);
         assertThat(savedMsgs.get(1).getSender()).isEqualTo(ConversationHistoryResponse.MessageSender.ASSISTANT);
     }
+
+
+    @Test
+    void sendMessageRetrievesDocumentContextAndPersistsSources() {
+        stubGeminiChain();
+
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn(
+                "Employees can submit leave requests through the HRM portal. [Source 1]"
+        );
+
+        UUID documentId = UUID.randomUUID();
+        UUID chunkId = UUID.randomUUID();
+
+        RetrievedChunk chunk = new RetrievedChunk(
+                chunkId,
+                documentId,
+                "Employee Leave Policy",
+                "leave-policy.pdf",
+                3,
+                "Leave Application Process",
+                "Employees must submit leave requests through the HRM portal.",
+                0.92
+        );
+
+        when(documentRetrievalService.retrieve(
+                eq(employeeUser),
+                eq(AREA),
+                eq("How do I submit a leave request?")
+        )).thenReturn(List.of(chunk));
+
+        UUID newConvId = UUID.randomUUID();
+
+        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+            Conversation saved = inv.getArgument(0);
+            saved.setId(newConvId);
+            return saved;
+        });
+
+        ChatMessageResponse response = chatService.sendMessage(
+                employeeUser,
+                AREA,
+                new ChatMessageRequest(null, "How do I submit a leave request?")
+        );
+
+        // Verify document retrieval was performed.
+        verify(documentRetrievalService).retrieve(
+                employeeUser,
+                AREA,
+                "How do I submit a leave request?"
+        );
+
+        // Verify retrieved document content was passed to Gemini.
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(requestSpec).user(promptCaptor.capture());
+
+        assertThat(promptCaptor.getValue())
+                .contains("Employee Leave Policy")
+                .contains("leave-policy.pdf")
+                .contains("Employees must submit leave requests")
+                .contains("[Source 1]");
+
+        // Verify source reference was returned.
+        assertThat(response.sources()).hasSize(1);
+
+        RagSourceReference source = response.sources().get(0);
+
+        assertThat(source.documentId()).isEqualTo(documentId);
+        assertThat(source.documentTitle()).isEqualTo("Employee Leave Policy");
+        assertThat(source.fileName()).isEqualTo("leave-policy.pdf");
+        assertThat(source.pageNumber()).isEqualTo(3);
+        assertThat(source.heading()).isEqualTo("Leave Application Process");
+        assertThat(source.similarity()).isEqualTo(0.92);
+
+        // Verify source reference was persisted with the assistant message.
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ChatMessage>> savedMsgsCaptor =
+                ArgumentCaptor.forClass(List.class);
+
+        verify(chatMessageRepository).saveAll(savedMsgsCaptor.capture());
+
+        List<ChatMessage> savedMsgs = savedMsgsCaptor.getValue();
+
+        ChatMessage assistantMessage = savedMsgs.stream()
+                .filter(message -> message.getSender()
+                        == ConversationHistoryResponse.MessageSender.ASSISTANT)
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(assistantMessage.getSourcesJson())
+                .isNotBlank()
+                .contains(documentId.toString())
+                .contains("Employee Leave Policy")
+                .contains("leave-policy.pdf");
+    }
+
+
+    @Test
+    void sendMessageReturnsOnlySourcesCitedByGemini() {
+        stubGeminiChain();
+
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn(
+                "According to the policy, employees must follow the approval process. [Source 2]"
+        );
+
+        UUID documentId1 = UUID.randomUUID();
+        UUID documentId2 = UUID.randomUUID();
+        UUID chunkId1 = UUID.randomUUID();
+        UUID chunkId2 = UUID.randomUUID();
+
+        RetrievedChunk chunk1 = new RetrievedChunk(
+                chunkId1,
+                documentId1,
+                "Leave Policy",
+                "leave-policy.pdf",
+                1,
+                "Leave Entitlement",
+                "Employees are entitled to annual leave.",
+                0.95
+        );
+
+        RetrievedChunk chunk2 = new RetrievedChunk(
+                chunkId2,
+                documentId2,
+                "Leave Approval Procedure",
+                "leave-approval.pdf",
+                4,
+                "Approval Process",
+                "Leave requests must be approved by the manager.",
+                0.89
+        );
+
+        when(documentRetrievalService.retrieve(
+                eq(employeeUser),
+                eq(AREA),
+                eq("How are leave requests approved?")
+        )).thenReturn(List.of(chunk1, chunk2));
+
+        UUID newConvId = UUID.randomUUID();
+
+        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+            Conversation saved = inv.getArgument(0);
+            saved.setId(newConvId);
+            return saved;
+        });
+
+        ChatMessageResponse response = chatService.sendMessage(
+                employeeUser,
+                AREA,
+                new ChatMessageRequest(null, "How are leave requests approved?")
+        );
+
+        // Only Source 2 was cited by Gemini.
+        assertThat(response.sources()).hasSize(1);
+
+        RagSourceReference source = response.sources().get(0);
+
+        assertThat(source.documentId()).isEqualTo(documentId2);
+        assertThat(source.documentTitle()).isEqualTo("Leave Approval Procedure");
+        assertThat(source.fileName()).isEqualTo("leave-approval.pdf");
+        assertThat(source.pageNumber()).isEqualTo(4);
+        assertThat(source.heading()).isEqualTo("Approval Process");
+    }
+
+    @Test
+    void sendMessageReturnsNoSourcesWhenGeminiDoesNotCiteAny() {
+        stubGeminiChain();
+
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn(
+                "Employees can submit leave requests through the HRM portal."
+        );
+
+        RetrievedChunk chunk = new RetrievedChunk(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "Employee Leave Policy",
+                "leave-policy.pdf",
+                3,
+                "Leave Application Process",
+                "Employees can submit leave requests through the HRM portal.",
+                0.92
+        );
+
+        when(documentRetrievalService.retrieve(
+                eq(employeeUser),
+                eq(AREA),
+                eq("How do I submit a leave request?")
+        )).thenReturn(List.of(chunk));
+
+        UUID newConvId = UUID.randomUUID();
+
+        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+            Conversation saved = inv.getArgument(0);
+            saved.setId(newConvId);
+            return saved;
+        });
+
+        ChatMessageResponse response = chatService.sendMessage(
+                employeeUser,
+                AREA,
+                new ChatMessageRequest(null, "How do I submit a leave request?")
+        );
+
+        assertThat(response.sources()).isEmpty();
+    }
+
+    @Test
+    void sendMessageIgnoresInvalidSourceNumbers() {
+        stubGeminiChain();
+
+        when(requestSpec.call()).thenReturn(callResponseSpec);
+        when(callResponseSpec.content()).thenReturn(
+                "Employees can submit leave requests through the portal. [Source 99]"
+        );
+
+        RetrievedChunk chunk = new RetrievedChunk(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "Employee Leave Policy",
+                "leave-policy.pdf",
+                3,
+                "Leave Application Process",
+                "Employees can submit leave requests through the HRM portal.",
+                0.92
+        );
+
+        when(documentRetrievalService.retrieve(
+                eq(employeeUser),
+                eq(AREA),
+                eq("How do I submit a leave request?")
+        )).thenReturn(List.of(chunk));
+
+        UUID newConvId = UUID.randomUUID();
+
+        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
+            Conversation saved = inv.getArgument(0);
+            saved.setId(newConvId);
+            return saved;
+        });
+
+        ChatMessageResponse response = chatService.sendMessage(
+                employeeUser,
+                AREA,
+                new ChatMessageRequest(null, "How do I submit a leave request?")
+        );
+
+        assertThat(response.sources()).isEmpty();
+    }
+
+
 
     @Test
     void sendMessageIncludesPreviousMessagesForFollowUpContext() {
@@ -206,6 +465,72 @@ class ChatServiceTest {
         assertThatThrownBy(() -> chatService.sendMessage(employeeUser, "SUPERADMIN", request))
                 .isInstanceOf(ConversationAccessDeniedException.class);
     }
+
+
+    @Test
+    void getConversationHistoryRestoresRagSources() {
+        UUID convId = UUID.randomUUID();
+        UUID documentId = UUID.randomUUID();
+        UUID messageId = UUID.randomUUID();
+
+        Conversation conversation = new Conversation(7L, AREA, "Leave policy");
+        conversation.setId(convId);
+
+        ChatMessage assistantMessage = new ChatMessage(
+                conversation,
+                ConversationHistoryResponse.MessageSender.ASSISTANT,
+                ChatResponseType.INFORMATION,
+                "Submit leave requests through the HRM portal. [Source 1]"
+        );
+
+        assistantMessage.setId(messageId);
+        assistantMessage.setCreatedAt(Instant.parse("2026-12-17T08:00:00Z"));
+
+        assistantMessage.setSourcesJson("""
+            [
+              {
+                "documentId": "%s",
+                "documentTitle": "Employee Leave Policy",
+                "fileName": "leave-policy.pdf",
+                "pageNumber": 3,
+                "heading": "Leave Application Process",
+                "similarity": 0.92
+              }
+            ]
+            """.formatted(documentId));
+
+        when(conversationRepository.findByIdAndUserIdAndUserRole(
+                convId, 7L, AREA
+        )).thenReturn(Optional.of(conversation));
+
+        when(chatMessageRepository.findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(
+                convId, 7L
+        )).thenReturn(List.of(assistantMessage));
+
+        ConversationHistoryResponse response =
+                chatService.getConversationHistory(employeeUser, AREA, convId);
+
+        assertThat(response.conversationId()).isEqualTo(convId);
+        assertThat(response.messages()).hasSize(1);
+
+        ConversationHistoryResponse.MessageItem message =
+                response.messages().get(0);
+
+        assertThat(message.sender())
+                .isEqualTo(ConversationHistoryResponse.MessageSender.ASSISTANT);
+
+        assertThat(message.sources()).hasSize(1);
+
+        RagSourceReference source = message.sources().get(0);
+
+        assertThat(source.documentId()).isEqualTo(documentId);
+        assertThat(source.documentTitle()).isEqualTo("Employee Leave Policy");
+        assertThat(source.fileName()).isEqualTo("leave-policy.pdf");
+        assertThat(source.pageNumber()).isEqualTo(3);
+        assertThat(source.heading()).isEqualTo("Leave Application Process");
+        assertThat(source.similarity()).isEqualTo(0.92);
+    }
+
 
     @Test
     void historyAndDeleteEnforceOwnershipAndActiveArea() {

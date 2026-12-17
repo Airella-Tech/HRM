@@ -51,6 +51,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.time.ZoneId;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Common chatbot orchestration and conversation history service.
@@ -153,7 +157,7 @@ public class ChatService {
         // Attach document sources only to normal informational responses.
         List<RagSourceReference> sources =
                 responseType == ChatResponseType.INFORMATION
-                        ? buildSourceReferences(retrievedChunks)
+                        ? buildSourceReferences(retrievedChunks, replyText)
                         : List.of();
 
         if (isNewConversation) {
@@ -395,16 +399,44 @@ public class ChatService {
         return context.toString();
     }
 
+
     private List<RagSourceReference> buildSourceReferences(
-            List<RetrievedChunk> chunks
+            List<RetrievedChunk> chunks,
+            String answer
     ) {
-        if (chunks == null || chunks.isEmpty()) {
+        if (chunks == null || chunks.isEmpty()
+                || answer == null || answer.isBlank()) {
+            return List.of();
+        }
+
+        // Find source numbers explicitly cited in Gemini's answer.
+        Set<Integer> citedSourceNumbers = new LinkedHashSet<>();
+
+        Matcher matcher = Pattern.compile("\\[Source\\s+(\\d+)]")
+                .matcher(answer);
+
+        while (matcher.find()) {
+            try {
+                citedSourceNumbers.add(Integer.parseInt(matcher.group(1)));
+            } catch (NumberFormatException ignored) {
+                // Ignore invalid source numbers.
+            }
+        }
+
+        if (citedSourceNumbers.isEmpty()) {
             return List.of();
         }
 
         Map<String, RagSourceReference> uniqueSources = new LinkedHashMap<>();
 
-        for (RetrievedChunk chunk : chunks) {
+        for (Integer sourceNumber : citedSourceNumbers) {
+            // Gemini source numbering starts at 1.
+            if (sourceNumber < 1 || sourceNumber > chunks.size()) {
+                continue;
+            }
+
+            RetrievedChunk chunk = chunks.get(sourceNumber - 1);
+
             String key = chunk.documentId()
                     + "|" + chunk.pageNumber()
                     + "|" + chunk.heading();
@@ -424,6 +456,7 @@ public class ChatService {
 
         return List.copyOf(uniqueSources.values());
     }
+
 
     private String callGemini(UserContext user,
                               String activeArea,
