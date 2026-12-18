@@ -166,6 +166,47 @@ curl -i -X POST http://localhost:5009/api/chat/message \
 
 ---
 
+## RAG retrieval (vector search and access control)
+
+Retrieval finds the document chunks that best answer a question, for one user.
+Call `DocumentRetrievalService.retrieve(user, verifiedActiveArea, question)`. It returns
+`RetrievedChunk` items (document title, file name, page, heading, text, score), best first,
+or an empty list when nothing is relevant.
+
+**Who can see what** (`RagAccessPolicy`, uses the verified role and chat area):
+
+| Chat area | Scopes searched |
+|---|---|
+| Employee, Recruitment | `ALL_EMPLOYEES` |
+| HR (HR manager or admin) | `ALL_EMPLOYEES`, `HR_ONLY` |
+| Admin (admin only) | `ALL_EMPLOYEES`, `HR_ONLY`, `ADMIN_ONLY` |
+
+The rules are applied inside the SQL query, together with the company filter and
+`status = READY`, so text a user may not read never leaves the database.
+The JWT has no `companyId` yet; until it does, only documents without a company are searched.
+
+**Tuning** (`rag.retrieval.*`, or environment variables):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `top-k` | 5 | Chunks returned at most (`max-top-k` 10) |
+| `min-similarity` | 0.62 | Drop chunks less similar than this (env `RAG_RETRIEVAL_MINSIMILARITY`) |
+| `max-score-gap` | 0.06 | Drop chunks scoring this far below the best match |
+
+Measured with the sample policies: right answers scored about 0.70 or more, unrelated text
+0.55 or less. Re-check these values when real documents are loaded.
+
+**Try it:** HR managers and admins can call `POST /api/chat/retrieval/search`
+with `{"question": "...", "area": "HR"}` to see the matching chunks and their scores.
+
+**Local database:** vector search needs the pgvector extension. The easiest way:
+`docker run -d --name hrm-pgvector -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=<yours> -e POSTGRES_DB=hrm_db_chatbot -p 5433:5432 -v hrm_pgvector_data:/var/lib/postgresql/data pgvector/pgvector:pg17`,
+then start the chatbot with `DB_PORT=5433`. If Docker was closed, run `docker start hrm-pgvector`.
+
+**Tests:** `RagAccessPolicyTest` and `DocumentRetrievalServiceTest` need nothing.
+`RetrievalIsolationTest` starts its own pgvector container and is skipped when Docker is not running.
+
+
 ## Try It Yourself (PowerShell)
 
 Log in as an HR manager (User service, port 5004), then talk to the chatbot:

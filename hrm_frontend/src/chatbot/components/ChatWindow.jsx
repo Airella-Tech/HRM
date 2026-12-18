@@ -98,10 +98,6 @@ function ChatWindow({
             <h2 className="truncate text-sm font-semibold">
               {showHistory ? "Conversation History" : assistantName}
             </h2>
-
-            <p className="text-xs text-slate-300">
-              Online · Demo mode
-            </p>
           </div>
         </div>
 

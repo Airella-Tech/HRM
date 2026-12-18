@@ -32,8 +32,34 @@ public record ConversationHistoryResponse(
             ToolResult.TableData table,
             ToolResult.Link link,
             UUID pendingActionId,
-            Instant timestamp
+            Instant timestamp,
+            List<RagSourceReference> sources
     ) {
+        // Backward-compatible constructor with pendingActionId.
+        public MessageItem(
+                UUID messageId,
+                MessageSender sender,
+                ChatResponseType type,
+                String text,
+                ToolResult.TableData table,
+                ToolResult.Link link,
+                UUID pendingActionId,
+                Instant timestamp
+        ) {
+            this(
+                    messageId,
+                    sender,
+                    type,
+                    text,
+                    table,
+                    link,
+                    pendingActionId,
+                    timestamp,
+                    null
+            );
+        }
+
+        // Backward-compatible constructor without pendingActionId.
         public MessageItem(
                 UUID messageId,
                 MessageSender sender,
@@ -43,7 +69,17 @@ public record ConversationHistoryResponse(
                 ToolResult.Link link,
                 Instant timestamp
         ) {
-            this(messageId, sender, type, text, table, link, null, timestamp);
+            this(
+                    messageId,
+                    sender,
+                    type,
+                    text,
+                    table,
+                    link,
+                    null,
+                    timestamp,
+                    null
+            );
         }
     }
 }
