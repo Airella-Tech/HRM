@@ -99,4 +99,17 @@ public class VectorChunkStore {
         }
         return sb.append(']').toString();
     }
+
+    /**
+     * Delete all vector chunks belonging to a document.
+     */
+    @Transactional
+    public int deleteChunks(UUID documentId) {
+        requireAvailable();
+
+        return jdbc.update(
+                "DELETE FROM rag_chunks WHERE document_id = ?",
+                documentId
+        );
+    }
 }

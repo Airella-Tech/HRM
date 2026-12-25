@@ -34,6 +34,10 @@ class InputGuardTest {
         return new InputGuard(auditService, perMinute, clock::get);
     }
 
+    private InputGuard guardWithCooldown(int perMinute, long minGapMillis, AtomicLong clock) {
+        return new InputGuard(auditService, perMinute, minGapMillis, clock::get);
+    }
+
     private ChatMessageRequest msg(String text) {
         return new ChatMessageRequest(null, text);
     }
@@ -96,5 +100,28 @@ class InputGuardTest {
         guard.screen(hr, msg("hello"));
 
         assertThat(guard.screen(other, msg("hello"))).isNull();
+    }
+
+    @Test
+    void secondMessageSentTooSoonIsRejected() {
+        AtomicLong clock = new AtomicLong(0);
+        InputGuard guard = guardWithCooldown(20, 2000, clock);
+
+        guard.screen(hr, msg("Hello"));
+        clock.set(500);
+
+        assertThatThrownBy(() -> guard.screen(hr, msg("Hello again")))
+                .isInstanceOf(RateLimitExceededException.class);
+    }
+
+    @Test
+    void messageSentAfterTheCooldownIsAccepted() {
+        AtomicLong clock = new AtomicLong(0);
+        InputGuard guard = guardWithCooldown(20, 2000, clock);
+
+        guard.screen(hr, msg("Hello"));
+        clock.set(2500);
+
+        assertThat(guard.screen(hr, msg("Hello again"))).isNull();
     }
 }

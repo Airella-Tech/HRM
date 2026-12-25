@@ -77,6 +77,7 @@ const NAV = {
     { name: "Payroll", icon: DollarSign, path: "/hr/payslip" },
     { name: "Reports", icon: BarChart3, path: "/hr/report" },
     { name: "Notifications", icon: BellIcon, path: "/hr/notifications" },
+    { name: "Documents", icon: FileText, path: "/hr/documents" },
     // Manage recruitment roles from the HR dashboard
     {
       name: "Roles & Permissions",
@@ -93,6 +94,7 @@ const NAV = {
     // { name: "Leave", icon: FileText, path: "/admin/leave" },
     // { name: "Payroll", icon: Activity, path: "/admin/payslip" },
     { name: "System Config", icon: Settings, path: "/admin/system-config" },
+    { name: "Documents", icon: FileText, path: "/admin/documents" },
     { name: "Profile", icon: User, path: "/admin/profile" },
   ],
 

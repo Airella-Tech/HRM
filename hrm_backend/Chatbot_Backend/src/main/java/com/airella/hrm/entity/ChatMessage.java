@@ -11,6 +11,7 @@ import lombok.ToString;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.List;
 
 /**
  * Individual message belonging to a {@link Conversation}.
@@ -56,6 +57,9 @@ public class ChatMessage {
 
     @Column(name = "link_path", length = 500)
     private String linkPath;
+
+    @Column(name = "sources_json", columnDefinition = "TEXT")
+    private String sourcesJson;
 
     @Column(name = "pending_action_id")
     private UUID pendingActionId;

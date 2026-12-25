@@ -26,19 +26,39 @@ const normalizeActiveArea = (activeArea = "employee") => {
   return normalizedArea.toUpperCase();
 };
 
+const REQUEST_TIMEOUT_MS = 90000; // must be longer than the backend timeouts
+
 // Common API request function.
 // Every request includes JWT authentication and X-Active-Area.
 const request = async (endpoint, options = {}, activeArea = "employee") => {
   const verifiedArea = normalizeActiveArea(activeArea);
 
-  const response = await fetch(`${CHATBOT_API_URL}${endpoint}`, {
-    ...options,
-    headers: {
-      ...getAuthHeaders(),
-      "X-Active-Area": verifiedArea,
-      ...(options.headers || {}),
-    },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(`${CHATBOT_API_URL}${endpoint}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        ...getAuthHeaders(),
+        "X-Active-Area": verifiedArea,
+        ...(options.headers || {}),
+      },
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        "The assistant is taking too long to answer. Please try again in a moment.",
+      );
+    }
+    throw new Error(
+      "Cannot reach the chatbot service. Please check your connection and try again.",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok) {
     let message = "Something went wrong.";
@@ -60,6 +80,16 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
       throw new Error("You do not have permission to use this chatbot.");
     }
 
+    if (response.status === 429) {
+      throw new Error(
+        "You are sending messages too quickly. Please wait a moment and try again.",
+      );
+    }
+
+    if (response.status === 504) {
+      throw new Error("The AI service timed out. Please try again.");
+    }
+
     if (response.status === 503) {
       throw new Error(
         message ||
@@ -76,6 +106,49 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
 
   return response.json();
 };
+
+
+// Multipart request for document uploads.
+// Do not set Content-Type: the browser adds the multipart boundary.
+const requestForm = async (endpoint, formData, activeArea = "hr") => {
+  const verifiedArea = normalizeActiveArea(activeArea);
+
+  const response = await fetch(`${CHATBOT_API_URL}${endpoint}`, {
+    method: "POST",
+    headers: {
+      ...(localStorage.getItem("token")
+        ? { Authorization: `Bearer ${localStorage.getItem("token")}` }
+        : {}),
+      "X-Active-Area": verifiedArea,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let message = "Something went wrong.";
+
+    try {
+      const errorData = await response.json();
+      message =
+        errorData.message || errorData.error || errorData.detail || message;
+    } catch {
+      message = response.statusText || message;
+    }
+
+    if (response.status === 401) {
+      throw new Error("Your session has expired. Please log in again.");
+    }
+
+    if (response.status === 403) {
+      throw new Error("You do not have permission to manage documents.");
+    }
+
+    throw new Error(`${response.status}: ${message}`);
+  }
+
+  return response.json();
+};
+
 
 // Convert backend table data into the format ChatTable.jsx expects.
 const mapTable = (table) => {
@@ -121,6 +194,7 @@ const mapMessage = (message) => {
     timestamp: message.timestamp || new Date().toISOString(),
     pendingActionId: message.pendingActionId || null,
     needsConfirmation: message.needsConfirmation || false,
+    sources: Array.isArray(message.sources) ? message.sources : [],
   };
 
   if (mappedType === "table") {
@@ -299,6 +373,38 @@ export const chatbotApi = {
 
     throw new Error("Confirmation ID is required.");
   },
+
+
+  // Upload a document.
+  async uploadDocument(file, title = "", accessScope = "", activeArea = "hr") {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    if (title.trim()) formData.append("title", title.trim());
+    if (accessScope) formData.append("accessScope", accessScope);
+
+    return requestForm("/documents", formData, activeArea);
+  },
+
+  // List documents.
+  async getDocuments(activeArea = "hr") {
+    return request("/documents", {}, activeArea);
+  },
+
+  // Get document processing status.
+  async getDocumentStatus(documentId, activeArea = "hr") {
+    return request(`/documents/${encodeURIComponent(documentId)}`, {}, activeArea);
+  },
+
+  // Delete a document.
+  async deleteDocument(documentId, activeArea = "hr") {
+    return request(
+      `/documents/${encodeURIComponent(documentId)}`,
+      { method: "DELETE" },
+      activeArea
+    );
+  },
+
 
   
   // Cancel a recruitment pending action.

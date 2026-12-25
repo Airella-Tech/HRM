@@ -18,6 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -135,6 +138,24 @@ public class DocumentIngestionService {
                 .orElseThrow(() -> new DocumentNotFoundException("Document not found."));
     }
 
+    /**
+     * List all documents belonging to the current user's company.
+     * Newest documents appear first.
+     */
+    public List<RagDocumentResponse> listDocuments(UserContext user) {
+        requireUploader(user);
+
+        Long companyId = companyResolver.resolve(user);
+
+        List<RagDocument> documents = companyId == null
+                ? repository.findAllByCompanyIdIsNullOrderByCreatedAtDesc()
+                : repository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+
+        return documents.stream()
+                .map(RagDocumentResponse::from)
+                .toList();
+    }
+
     private void requireUploader(UserContext user) {
         if (user == null || user.userId() == null || !user.hasRole("HR_MANAGER", "ADMIN")) {
             throw new AccessDeniedException("Only HR managers and admins can manage documents.");
@@ -172,5 +193,30 @@ public class DocumentIngestionService {
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    /**
+     * Delete a document and all its associated vector chunks.
+     */
+    @Transactional
+    public void deleteDocument(UserContext user, UUID id) {
+        requireUploader(user);
+
+        Long companyId = companyResolver.resolve(user);
+
+        RagDocument document = repository.findById(id)
+                .filter(d -> Objects.equals(d.getCompanyId(), companyId))
+                .orElseThrow(() ->
+                        new DocumentNotFoundException("Document not found."));
+
+        if (document.getStatus() == DocumentStatus.PROCESSING) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot delete a document while it is being processed."
+            );
+        }
+
+        store.deleteChunks(id);
+        repository.delete(document);
     }
 }
