@@ -60,18 +60,25 @@ public class InputGuard {
 
     private final AuditService auditService;
     private final int maxPerMinute;
+    private final long minGapMillis;
     private final LongSupplier clock;
     private final Map<Long, Deque<Long>> hits = new ConcurrentHashMap<>();
 
     @Autowired
     public InputGuard(AuditService auditService,
-                      @Value("${chat.rate-limit-per-minute:20}") int maxPerMinute) {
-        this(auditService, maxPerMinute, System::currentTimeMillis);
+                      @Value("${chat.rate-limit-per-minute:20}") int maxPerMinute,
+                      @Value("${chat.min-seconds-between-messages:2}") int minSecondsBetweenMessages) {
+        this(auditService, maxPerMinute, minSecondsBetweenMessages * 1000L, System::currentTimeMillis);
     }
 
     InputGuard(AuditService auditService, int maxPerMinute, LongSupplier clock) {
+        this(auditService, maxPerMinute, 0L, clock);
+    }
+
+    InputGuard(AuditService auditService, int maxPerMinute, long minGapMillis, LongSupplier clock) {
         this.auditService = auditService;
         this.maxPerMinute = maxPerMinute;
+        this.minGapMillis = minGapMillis;
         this.clock = clock;
     }
 
@@ -101,6 +108,10 @@ public class InputGuard {
         synchronized (recent) {
             while (!recent.isEmpty() && now - recent.peekFirst() > WINDOW_MILLIS) {
                 recent.pollFirst();
+            }
+            Long last = recent.peekLast();
+            if (minGapMillis > 0 && last != null && now - last < minGapMillis) {
+                throw new RateLimitExceededException("Please wait a moment before sending another message.");
             }
             if (recent.size() >= maxPerMinute) {
                 throw new RateLimitExceededException("Too many messages. Please slow down.");
