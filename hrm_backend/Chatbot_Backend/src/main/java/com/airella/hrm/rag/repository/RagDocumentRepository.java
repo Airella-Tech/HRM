@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.List;
 
 public interface RagDocumentRepository extends JpaRepository<RagDocument, UUID> {
 
@@ -16,4 +17,8 @@ public interface RagDocumentRepository extends JpaRepository<RagDocument, UUID> 
     /** Same, for a setup where the JWT has no company claim (company_id is null). */
     Optional<RagDocument> findFirstByContentHashAndStatusAndCompanyIdIsNull(
             String contentHash, DocumentStatus status);
+
+    List<RagDocument> findAllByCompanyIdOrderByCreatedAtDesc(Long companyId);
+
+    List<RagDocument> findAllByCompanyIdIsNullOrderByCreatedAtDesc();
 }

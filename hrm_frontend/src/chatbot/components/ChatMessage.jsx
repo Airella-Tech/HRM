@@ -70,6 +70,10 @@ function ChatMessage({
     }
   };
 
+  const sources = Array.isArray(message.sources)
+    ? message.sources
+    : [];
+
   return (
     <div
       className={`flex w-full ${
@@ -92,7 +96,37 @@ function ChatMessage({
 
         {renderContent()}
 
-        {/* Button to the matching HRM page, for replies that carry a link */}
+        {/* RAG source references */}
+        {!isUser && sources.length > 0 && (
+          <div className="mt-3 border-t border-slate-200 pt-2">
+            <p className="mb-1 text-xs font-semibold text-slate-600">
+              Sources
+            </p>
+
+            <ul className="space-y-1">
+              {sources.map((source, index) => (
+                <li
+                  key={`${source.documentId || index}-${source.pageNumber || "unknown"}-${index}`}
+                  className="text-xs text-slate-500"
+                >
+                  <span className="font-medium text-slate-700">
+                    {source.documentTitle || source.fileName || "Document"}
+                  </span>
+
+                  {source.pageNumber != null && (
+                    <span> · Page {source.pageNumber}</span>
+                  )}
+
+                  {source.heading && (
+                    <span> · {source.heading}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Button to the matching HRM page */}
         {message.linkPath && (
           <Link
             to={message.linkPath}

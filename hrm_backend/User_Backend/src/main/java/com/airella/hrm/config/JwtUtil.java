@@ -32,7 +32,16 @@ public class JwtUtil {
      * Generates a token that also carries the user's id (employees.id in hrm_db_user)
      * as the "userId" claim, so other services can key their own data by it.
      */
-    public String generateToken(Authentication authentication, Long userId) {
+        public String generateToken(Authentication authentication, Long userId) {
+        return generateToken(authentication, userId, null);
+    }
+
+    /**
+     * Same as above, and also carries the user's company id as the "companyId" claim,
+     * so other services (for example the chatbot's document search) can keep companies apart.
+     * A null companyId leaves the claim out.
+     */
+    public String generateToken(Authentication authentication, Long userId, Long companyId) {
         UserDetails userDetails = (UserDetails) authentication.getPrincipal();
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + jwtExpiration);
@@ -50,6 +59,9 @@ public class JwtUtil {
                 .setSubject(userDetails.getUsername())
             .claim("role", role)
                 .claim("userId", userId)
+                                .claim("userId", userId)
+                .claim("companyId", companyId)
+                .setIssuedAt(now)
                 .setIssuedAt(now)
                 .setExpiration(expiryDate)
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)

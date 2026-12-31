@@ -100,7 +100,8 @@ public class AuthService {
         Employee employee = employeeRepo.findByEmailIgnoreCase(normalizedEmail)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
-        String jwt = jwtUtil.generateToken(authentication, employee.getId());
+                Long companyId = employee.getCompany() != null ? employee.getCompany().getId() : null;
+        String jwt = jwtUtil.generateToken(authentication, employee.getId(), companyId);
 
         try {
             SessionLog session = new SessionLog();

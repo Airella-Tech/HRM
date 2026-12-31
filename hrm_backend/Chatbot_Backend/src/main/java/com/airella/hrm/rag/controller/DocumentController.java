@@ -14,8 +14,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.DeleteMapping;
 
 import java.util.UUID;
+import java.util.List;
 
 /**
  * The agreed backend interface for Member 3's document UI (Member 1 owns only upload + status).
@@ -52,5 +54,20 @@ public class DocumentController {
             @PathVariable UUID id
     ) {
         return ResponseEntity.ok(ingestionService.getDocument(user, id));
+    }
+
+    @GetMapping
+    public ResponseEntity<List<RagDocumentResponse>> list(
+            @AuthenticationPrincipal UserContext user
+    ) {
+        return ResponseEntity.ok(ingestionService.listDocuments(user));
+    }
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(
+            @AuthenticationPrincipal UserContext user,
+            @PathVariable UUID id
+    ) {
+        ingestionService.deleteDocument(user, id);
+        return ResponseEntity.noContent().build();
     }
 }

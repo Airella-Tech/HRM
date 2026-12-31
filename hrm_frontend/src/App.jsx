@@ -36,7 +36,7 @@ import AdminProfile from "./Pages/admin/Profile.jsx";
 import Companies from "./Pages/admin/Companies.jsx";
 import AdminSystemUsers from "./Pages/admin/SystemUser.jsx";
 import AdminSystemConfig from "./Pages/admin/SystemConfig.jsx";
-
+import Documents from "./Pages/shared/Documents.jsx";
 
 import RecruitmentDashboard from "./Pages/recruitment/Dashboard.jsx";
 import RecruitmentVacancies from "./Pages/recruitment/Vacancies.jsx";
@@ -103,6 +103,7 @@ function App() {
       <Route path="/hr/report" element={<HRReport />} />
       <Route path="/hr/reports" element={<HRReport />} />
       <Route path="/hr/notifications" element={<HRNotifications />} />
+      <Route path="/hr/documents" element={<Documents role="hr" />} />
       <Route path="/hr/profile" element={<HRProfile />} />
       <Route path="/admin/dashboard" element={<AdminDashboard />} />
       <Route path="/admin/attendance" element={<AdminAttendance />} />
@@ -112,6 +113,7 @@ function App() {
       <Route path="/admin/companies" element={<Companies />} />
       <Route path="/admin/system-users" element={<AdminSystemUsers />} />
       <Route path="/admin/system-config" element={<AdminSystemConfig />} />
+      <Route path="/admin/documents" element={<Documents role="admin" />} />
 
       <Route path="/recruitment/dashboard" element={<RecruitmentRouteGuard><RecruitmentDashboard /></RecruitmentRouteGuard>} />
       <Route path="/recruitment/vacancies" element={<Navigate to="/recruitment/vacancies/create" replace />} />
