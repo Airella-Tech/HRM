@@ -1,4 +1,3 @@
-
 package com.airella.hrm.repository;
 
 import com.airella.hrm.entity.PendingAction;
@@ -33,11 +32,13 @@ public interface PendingActionRepository
 
     Optional<PendingAction> findByIdAndUserId(UUID id, Long userId);
 
+    // A bulk update does not trigger @PreUpdate, so updated_at is set here.
     @Modifying
     @Query("""
             UPDATE PendingAction p
             SET p.status = :to,
-                p.resolvedAt = :now
+                p.resolvedAt = :now,
+                p.updatedAt = :now
             WHERE p.id = :id
               AND p.status = :from
             """)

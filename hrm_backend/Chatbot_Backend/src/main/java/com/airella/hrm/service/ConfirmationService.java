@@ -1,4 +1,3 @@
-
 package com.airella.hrm.service;
 
 import com.airella.hrm.dto.ChatResponseType;
@@ -180,9 +179,10 @@ public class ConfirmationService {
             );
         }
 
-        // Permission is checked again inside ToolExecutor.
+        // Permission is checked again inside ToolExecutor, with the same area-based role
+        // that was used when the action was offered (see ChatService.asArea).
         ToolResult result = toolExecutor.run(
-                user,
+                ChatService.asArea(user, activeArea),
                 activeArea,
                 tool,
                 args

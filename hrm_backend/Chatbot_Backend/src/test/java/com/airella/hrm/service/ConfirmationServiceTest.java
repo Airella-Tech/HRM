@@ -142,6 +142,40 @@ class ConfirmationServiceTest {
     }
 
     @Test
+    void areaIsUpperCasedBeforeTheOwnerLookup() {
+        ownedPending(pending(Instant.now().plusSeconds(300)));
+        when(pendingActionRepository.transition(eq(pendingId), eq(PendingActionStatus.PENDING),
+                eq(PendingActionStatus.CANCELLED), any(Instant.class))).thenReturn(1);
+
+        ChatMessageResponse response = service().resolve(hr, "hr", request(false));
+
+        assertThat(response.text()).contains("cancelled");
+        verify(pendingActionRepository).findOwnedActionForUpdate(pendingId, 2L, "HR");
+    }
+
+    @Test
+    void confirmedActionRunsWithTheRoleOfTheAreaItWasProposedIn() {
+        // An HR manager working in the Employee assistant confirms an employee action.
+        PendingAction p = pending(Instant.now().plusSeconds(300));
+        p.setActiveArea("EMPLOYEE");
+        p.setToolName("apply_leave");
+        when(pendingActionRepository.findOwnedActionForUpdate(pendingId, 2L, "EMPLOYEE"))
+                .thenReturn(Optional.of(p));
+        when(pendingActionRepository.transition(eq(pendingId), eq(PendingActionStatus.PENDING),
+                eq(PendingActionStatus.CONFIRMED), any(Instant.class))).thenReturn(1);
+        HrmTool tool = mock(HrmTool.class);
+        when(toolRegistry.find("apply_leave")).thenReturn(Optional.of(tool));
+        UserContext asEmployee = new UserContext("jwt", 2L, "hr@test.com", "EMPLOYEE");
+        when(toolExecutor.run(eq(asEmployee), eq("EMPLOYEE"), eq(tool), any()))
+                .thenReturn(ToolResult.text("Leave request submitted."));
+
+        ChatMessageResponse response = service().resolve(hr, "EMPLOYEE", request(true));
+
+        assertThat(response.text()).isEqualTo("Leave request submitted.");
+        verify(toolExecutor).run(eq(asEmployee), eq("EMPLOYEE"), eq(tool), any());
+    }
+
+    @Test
     void recruitmentStyleActionIsNotAvailableThroughThisEndpoint() {
         PendingAction recruitment = pending(Instant.now().plusSeconds(300));
         recruitment.setActionType("RECRUITMENT_ACTION");

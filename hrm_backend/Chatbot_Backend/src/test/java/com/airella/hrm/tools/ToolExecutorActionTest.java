@@ -7,6 +7,7 @@ import com.airella.hrm.security.UserContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -78,6 +79,40 @@ class ToolExecutorActionTest {
         assertThat(runLog.pendingId()).isNotNull();
         verify(auditService).record(eq(hr), eq("approve_leave"), any(),
                 eq(AuditLog.Outcome.CONFIRMATION_REQUESTED), any());
+    }
+
+    @Test
+    void pendingActionIsSavedWithTheAreaItWasProposedIn() {
+        when(pendingActionRepository.save(any(PendingAction.class))).thenAnswer(inv -> {
+            PendingAction p = inv.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+
+        ToolResult result = executor().prepareAction(
+                hr, "hr", new FakeActionTool(), Map.of("leaveId", 11), new ToolRunLog());
+
+        assertThat(result.needsConfirmation()).isTrue();
+        ArgumentCaptor<PendingAction> saved = ArgumentCaptor.forClass(PendingAction.class);
+        verify(pendingActionRepository).save(saved.capture());
+        assertThat(saved.getValue().getActiveArea()).isEqualTo("HR");
+        assertThat(saved.getValue().getUserRole()).isEqualTo("HR_MANAGER");
+        assertThat(saved.getValue().getActionType()).isEqualTo("TOOL_CONFIRMATION");
+        assertThat(saved.getValue().getUserId()).isEqualTo(2L);
+    }
+
+    @Test
+    void actionsCannotBePreparedInTheRecruitmentAreaOrWithoutAnArea() {
+        ToolExecutor executor = executor();
+
+        ToolResult recruiter = executor.prepareAction(
+                hr, "RECRUITER", new FakeActionTool(), Map.of("leaveId", 11), new ToolRunLog());
+        ToolResult noArea = executor.prepareAction(
+                hr, null, new FakeActionTool(), Map.of("leaveId", 11), new ToolRunLog());
+
+        assertThat(recruiter.needsConfirmation()).isFalse();
+        assertThat(noArea.needsConfirmation()).isFalse();
+        verify(pendingActionRepository, never()).save(any());
     }
 
     @Test
