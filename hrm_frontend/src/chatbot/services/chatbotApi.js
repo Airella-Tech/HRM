@@ -26,19 +26,39 @@ const normalizeActiveArea = (activeArea = "employee") => {
   return normalizedArea.toUpperCase();
 };
 
+const REQUEST_TIMEOUT_MS = 90000; // must be longer than the backend timeouts
+
 // Common API request function.
 // Every request includes JWT authentication and X-Active-Area.
 const request = async (endpoint, options = {}, activeArea = "employee") => {
   const verifiedArea = normalizeActiveArea(activeArea);
 
-  const response = await fetch(`${CHATBOT_API_URL}${endpoint}`, {
-    ...options,
-    headers: {
-      ...getAuthHeaders(),
-      "X-Active-Area": verifiedArea,
-      ...(options.headers || {}),
-    },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(`${CHATBOT_API_URL}${endpoint}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        ...getAuthHeaders(),
+        "X-Active-Area": verifiedArea,
+        ...(options.headers || {}),
+      },
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        "The assistant is taking too long to answer. Please try again in a moment.",
+      );
+    }
+    throw new Error(
+      "Cannot reach the chatbot service. Please check your connection and try again.",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok) {
     let message = "Something went wrong.";
@@ -58,6 +78,16 @@ const request = async (endpoint, options = {}, activeArea = "employee") => {
 
     if (response.status === 403) {
       throw new Error("You do not have permission to use this chatbot.");
+    }
+
+    if (response.status === 429) {
+      throw new Error(
+        "You are sending messages too quickly. Please wait a moment and try again.",
+      );
+    }
+
+    if (response.status === 504) {
+      throw new Error("The AI service timed out. Please try again.");
     }
 
     if (response.status === 503) {

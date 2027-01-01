@@ -32,10 +32,11 @@ public class WorkforceSummaryTool implements HrmTool {
     }
 
     @Override
-    public String description() {
-        return "Gives the number of active employees in total and per department. "
-                + "Use when an HR manager asks about headcount, team sizes or how many people work here.";
-    }
+public String description() {
+    return "Gives the number of active employees in total and per department. "
+            + "Use when an HR manager asks about headcount, team sizes or how many people work here. "
+            + "Do not use it to list which departments exist; use list_departments for that.";
+}
 
     @Override
     public RiskLevel risk() {

@@ -47,7 +47,7 @@ spring:
         api-key: ${GEMINI_API_KEY:}
         chat:
           options:
-            model: ${GEMINI_MODEL:gemini-3.5-flash}
+            model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
 
             # ── JWT (must be the same secret as the other services) ──
 jwt:
@@ -60,6 +60,9 @@ service:
   employee-url: ${EMPLOYEE_SERVICE_URL:http://localhost:5006}
   admin-url: ${ADMIN_SERVICE_URL:http://localhost:5007}
   recruitment-url: ${RECRUITMENT_SERVICE_URL:http://localhost:5008}
+  connect-timeout-seconds: ${SERVICE_CONNECT_TIMEOUT_SECONDS:3}
+  read-timeout-seconds: ${SERVICE_READ_TIMEOUT_SECONDS:10}
+  write-timeout-seconds: ${SERVICE_WRITE_TIMEOUT_SECONDS:30}
 
 # ── Server ─────────────────────────────────
 server:
@@ -87,6 +90,7 @@ logging:
 
 chat:
   rate-limit-per-minute: ${CHAT_RATE_LIMIT_PER_MINUTE:20}
+  min-seconds-between-messages: ${CHAT_MIN_SECONDS_BETWEEN_MESSAGES:2}
 
 # ── RAG document ingestion (Member 1) ──────────────────
 rag:
@@ -109,3 +113,5 @@ rag:
     max-retries: 3
     retry-backoff-ms: 1000
     timeout-seconds: 30
+
+    
