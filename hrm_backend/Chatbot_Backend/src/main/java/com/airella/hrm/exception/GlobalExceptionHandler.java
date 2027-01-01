@@ -41,50 +41,52 @@ public class GlobalExceptionHandler {
             fieldErrors.put(error.getField(), error.getDefaultMessage());
         }
         log.warn("Request validation failed: {}", fieldErrors);
-        return build(HttpStatus.BAD_REQUEST, "Validation failed.", fieldErrors);
+        return build(HttpStatus.BAD_REQUEST, null, "Validation failed.", fieldErrors);
     }
 
     @ExceptionHandler(HandlerMethodValidationException.class)
     public ResponseEntity<ErrorResponse> handleHandlerMethodValidation(HandlerMethodValidationException ex) {
         log.warn("Method parameter validation failed: {}", ex.getMessage());
-        return build(HttpStatus.BAD_REQUEST, "Invalid request parameter.", null);
+        return build(HttpStatus.BAD_REQUEST, null, "Invalid request parameter.", null);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex) {
         log.warn("Constraint violation: {}", ex.getMessage());
-        return build(HttpStatus.BAD_REQUEST, "Invalid request value.", null);
+        return build(HttpStatus.BAD_REQUEST, null, "Invalid request value.", null);
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, IllegalArgumentException.class})
     public ResponseEntity<ErrorResponse> handleBadRequest(Exception ex) {
         log.warn("Bad request ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
-        return build(HttpStatus.BAD_REQUEST, "Invalid request payload or parameter format.", null);
+        return build(HttpStatus.BAD_REQUEST, null, "Invalid request payload or parameter format.", null);
     }
 
     @ExceptionHandler({ConversationAccessDeniedException.class, ToolDeniedException.class, AccessDeniedException.class})
     public ResponseEntity<ErrorResponse> handleForbidden(RuntimeException ex) {
         log.warn("Access denied ({}): {}", ex.getClass().getSimpleName(), ex.getMessage());
-        return build(HttpStatus.FORBIDDEN, "You do not have permission to access this resource.", null);
+        return build(HttpStatus.FORBIDDEN, null, "You do not have permission to access this resource.", null);
     }
 
     @ExceptionHandler(ConversationNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleConversationNotFound(ConversationNotFoundException ex) {
         log.warn("Conversation not found or not owned: {}", ex.getMessage());
-        return build(HttpStatus.NOT_FOUND, ex.getMessage(), null);
+        return build(HttpStatus.NOT_FOUND, null, ex.getMessage(), null);
     }
 
         @ExceptionHandler(RateLimitExceededException.class)
     public ResponseEntity<ErrorResponse> handleRateLimit(RateLimitExceededException ex) {
         log.warn("Rate limit exceeded: {}", ex.getMessage());
-        return build(HttpStatus.TOO_MANY_REQUESTS,
-                "You are sending messages too quickly. Please wait a moment and try again.", null);
+            return build(HttpStatus.TOO_MANY_REQUESTS,
+                    null,
+                    "You are sending messages too quickly. Please wait a moment and try again.",
+                    null);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoResourceFound(NoResourceFoundException ex) {
         log.warn("Route not found: {}", ex.getResourcePath());
-        return build(HttpStatus.NOT_FOUND, "Requested endpoint was not found.", null);
+        return build(HttpStatus.NOT_FOUND, null, "Requested endpoint was not found.", null);
     }
 
     @ExceptionHandler(ActiveAreaVerificationException.class)
@@ -95,6 +97,7 @@ public class GlobalExceptionHandler {
 
         return build(
                 HttpStatus.SERVICE_UNAVAILABLE,
+                null,
                 "Unable to verify Recruitment access. Please try again.",
                 null
         );
@@ -103,9 +106,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(GeminiConfigurationException.class)
     public ResponseEntity<ErrorResponse> handleGeminiConfig(GeminiConfigurationException ex) {
         log.error("Gemini configuration unavailable: {}", ex.getMessage());
-        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), null);
+        return build(HttpStatus.SERVICE_UNAVAILABLE, null, ex.getMessage(), null);
     }
-
 
     @ExceptionHandler(GeminiServiceException.class)
     public ResponseEntity<ErrorResponse> handleGeminiFailure(GeminiServiceException ex) {
@@ -115,6 +117,7 @@ public class GlobalExceptionHandler {
 
             return build(
                     HttpStatus.GATEWAY_TIMEOUT,
+                    null,
                     "AI service timed out. Please try again.",
                     null
             );
@@ -124,35 +127,52 @@ public class GlobalExceptionHandler {
 
         return build(
                 HttpStatus.SERVICE_UNAVAILABLE,
+                null,
                 "AI assistant is temporarily unavailable. Please try again in a few moments.",
                 null
         );
     }
 
-
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.error("Database constraint violation", ex);
-        return build(HttpStatus.CONFLICT, "Unable to save data due to a conflict.", null);
+        return build(HttpStatus.CONFLICT, null, "Unable to save data due to a conflict.", null);
     }
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ErrorResponse> handleDataAccess(DataAccessException ex) {
         log.error("Database access failure", ex);
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, "A database error occurred. Please try again later.", null);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, null, "A database error occurred. Please try again later.", null);
+    }
+
+    @ExceptionHandler(ChatLimitException.class)
+    public ResponseEntity<ErrorResponse> handleChatLimit(ChatLimitException ex) {
+        log.warn("Chat limit reached: {}", ex.getMessage());
+        return build(
+                ex.getStatus(),
+                ex.getCode(),
+                ex.getMessage(),
+                null
+        );
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex) {
         log.error("Unexpected internal error", ex);
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred. Please try again later.", null);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, null, "An unexpected error occurred. Please try again later.", null);
     }
 
-    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, Map<String, String> fieldErrors) {
+    private ResponseEntity<ErrorResponse> build(
+            HttpStatus status,
+            String code,
+            String message,
+            Map<String, String> fieldErrors
+    ) {
         ErrorResponse body = new ErrorResponse(
                 Instant.now(),
                 status.value(),
                 status.getReasonPhrase(),
+                code,
                 message,
                 fieldErrors
         );
@@ -169,4 +189,5 @@ public class GlobalExceptionHandler {
         }
         return false;
     }
+
 }

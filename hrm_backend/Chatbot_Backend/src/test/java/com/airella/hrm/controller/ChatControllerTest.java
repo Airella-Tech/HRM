@@ -33,6 +33,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import com.airella.hrm.security.InputGuard;
 import com.airella.hrm.tools.PendingActionService;
+import com.airella.hrm.service.ChatUsageService;
 
 import java.net.SocketTimeoutException;
 import java.time.Instant;
@@ -65,6 +66,9 @@ class ChatControllerTest {
 
         @MockitoBean
         private ChatService chatService;
+
+        @MockitoBean
+        private ChatUsageService chatUsageService;
 
         @MockitoBean
         private ActiveAreaAuthorizationService activeAreaAuthorizationService;

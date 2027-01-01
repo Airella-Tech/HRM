@@ -3,6 +3,7 @@ package com.airella.hrm.repository;
 import com.airella.hrm.entity.ChatMessage;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import com.airella.hrm.dto.ConversationHistoryResponse;
 
 import java.util.List;
 import java.util.UUID;
@@ -22,5 +23,11 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             UUID conversationId,
             Long userId,
             Pageable pageable
+    );
+
+    long countByConversationIdAndConversationUserIdAndSender(
+            UUID conversationId,
+            Long userId,
+            ConversationHistoryResponse.MessageSender sender
     );
 }

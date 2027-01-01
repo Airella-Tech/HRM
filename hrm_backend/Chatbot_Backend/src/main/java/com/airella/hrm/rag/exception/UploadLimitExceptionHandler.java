@@ -24,7 +24,12 @@ public class UploadLimitExceptionHandler {
     public ResponseEntity<ErrorResponse> tooLarge(MaxUploadSizeExceededException ex) {
         HttpStatus status = HttpStatus.PAYLOAD_TOO_LARGE;
         return ResponseEntity.status(status).body(new ErrorResponse(
-                Instant.now(), status.value(), status.getReasonPhrase(),
-                "The file is larger than the allowed upload size.", null));
+                Instant.now(),
+                status.value(),
+                status.getReasonPhrase(),
+                null,
+                "The file is larger than the allowed upload size.",
+                null
+        ));
     }
 }

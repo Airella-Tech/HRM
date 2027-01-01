@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import com.airella.hrm.service.ChatUsageService;
 
 import java.util.List;
 import java.util.Map;
@@ -34,19 +35,22 @@ public class ChatController {
     private final PendingActionService pendingActionService;
     private final ConfirmationService confirmationService;
     private final InputGuard inputGuard;
+    private final ChatUsageService chatUsageService;
 
     public ChatController(
             ChatService chatService,
             ActiveAreaAuthorizationService activeAreaAuthorizationService,
             PendingActionService pendingActionService,
             ConfirmationService confirmationService,
-            InputGuard inputGuard
+            InputGuard inputGuard,
+            ChatUsageService chatUsageService
     ) {
         this.chatService = chatService;
         this.activeAreaAuthorizationService = activeAreaAuthorizationService;
         this.pendingActionService = pendingActionService;
         this.confirmationService = confirmationService;
         this.inputGuard = inputGuard;
+        this.chatUsageService = chatUsageService;
     }
 
     @PostMapping("/message")
@@ -57,6 +61,9 @@ public class ChatController {
     ) {
         String verifiedArea =
                 activeAreaAuthorizationService.authorize(activeArea, user);
+
+// Validate message length before input screening.
+        chatUsageService.validateMessageLength(request.message());
 
         ChatMessageResponse blocked = inputGuard.screen(user, request);
         if (blocked != null) {

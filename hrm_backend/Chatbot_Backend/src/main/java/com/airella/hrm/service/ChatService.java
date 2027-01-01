@@ -75,6 +75,7 @@ public class ChatService {
     private final ToolRegistry toolRegistry;
     private final ToolExecutor toolExecutor;
     private final DocumentRetrievalService documentRetrievalService;
+    private final ChatUsageService chatUsageService;
 
     public ChatService(
             ConversationRepository conversationRepository,
@@ -84,7 +85,8 @@ public class ChatService {
             ObjectMapper objectMapper,
             ToolRegistry toolRegistry,
             ToolExecutor toolExecutor,
-            DocumentRetrievalService documentRetrievalService
+            DocumentRetrievalService documentRetrievalService,
+            ChatUsageService chatUsageService
     ) {
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
@@ -94,6 +96,7 @@ public class ChatService {
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
         this.documentRetrievalService = documentRetrievalService;
+        this.chatUsageService = chatUsageService;
     }
 
     @Transactional
@@ -104,8 +107,18 @@ public class ChatService {
     ) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-                String promptText = InputSanitizer.clean(request.message());
-        if (promptText.isEmpty()) {
+
+// Validate the original message before sanitizing it.
+        String rawMessage = request.message() == null
+                ? ""
+                : request.message();
+
+        chatUsageService.validateMessageLength(rawMessage);
+
+// Clean the message after validation.
+        String promptText = InputSanitizer.clean(rawMessage);
+
+        if (promptText.isBlank()) {
             throw new IllegalArgumentException("Message must not be empty.");
         }
 
@@ -113,6 +126,18 @@ public class ChatService {
         Conversation conversation = isNewConversation
                 ? new Conversation(userId, userRole, deriveTitle(promptText))
                 : getOwnedConversation(request.conversationId(), userId, userRole);
+
+// Apply usage limits only to existing conversations.
+// New conversations start with zero user messages.
+        if (!isNewConversation) {
+
+            chatUsageService.validateSessionExpiry(conversation);
+
+            chatUsageService.validateConversationLimit(
+                    conversation.getId(),
+                    userId
+            );
+        }
         List<Message> contextMessages = isNewConversation
                 ? List.of()
                 : loadContextMessages(conversation.getId(), userId);

@@ -84,6 +84,9 @@ class ChatServiceTest {
     @Mock
     private DocumentRetrievalService documentRetrievalService;
 
+    @Mock
+    private ChatUsageService chatUsageService;
+
     @BeforeEach
     void setUp() {
         chatService = new ChatService(
@@ -94,7 +97,8 @@ class ChatServiceTest {
                 new ObjectMapper(),
                 toolRegistry,
                 toolExecutor,
-                documentRetrievalService
+                documentRetrievalService,
+                chatUsageService
         );
         employeeUser = new UserContext("jwt-token", 7L, "emp@test.com", "EMPLOYEE");
     }

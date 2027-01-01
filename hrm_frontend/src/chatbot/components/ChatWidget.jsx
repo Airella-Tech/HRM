@@ -272,7 +272,14 @@ function ChatWidget({ role = "employee" }) {
     } catch (error) {
       if (!isCurrentRequest(requestVersion)) return;
 
-      console.error("Chatbot message error:", error);
+      // Expected validation errors do not need error logging.
+      const isValidationError =
+        error.message?.includes("Your message is too long") ||
+        error.message?.includes("Please enter a message");
+
+      if (!isValidationError) {
+        console.error("Chatbot message error:", error);
+      }
 
       setMessages((previous) => [
         ...previous,

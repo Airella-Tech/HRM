@@ -73,6 +73,12 @@ public class RagExceptionHandler {
 
     private ResponseEntity<ErrorResponse> build(HttpStatus status, String message) {
         return ResponseEntity.status(status).body(new ErrorResponse(
-                Instant.now(), status.value(), status.getReasonPhrase(), message, null));
+                Instant.now(),
+                status.value(),
+                status.getReasonPhrase(),
+                null,
+                message,
+                null
+        ));
     }
 }

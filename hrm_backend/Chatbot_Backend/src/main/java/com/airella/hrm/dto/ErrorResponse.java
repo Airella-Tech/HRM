@@ -1,3 +1,4 @@
+
 package com.airella.hrm.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -5,14 +6,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.Map;
 
-/**
- * Consistent JSON error payload returned by {@code GlobalExceptionHandler}.
- */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ErrorResponse(
         Instant timestamp,
         int status,
         String error,
+        String code,
         String message,
         Map<String, String> fieldErrors
 ) {
