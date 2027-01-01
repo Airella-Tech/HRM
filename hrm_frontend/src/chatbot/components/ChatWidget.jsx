@@ -12,6 +12,19 @@ function ChatWidget({ role = "employee" }) {
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Changes when the login token changes in another tab, so that the
+  // previous login's chat is cleared from the screen.
+  const [loginToken, setLoginToken] = useState(() =>
+    localStorage.getItem("token"),
+  );
+
+  useEffect(() => {
+    const syncLogin = () => setLoginToken(localStorage.getItem("token"));
+
+    window.addEventListener("storage", syncLogin);
+    return () => window.removeEventListener("storage", syncLogin);
+  }, []);
+
   // Tracks requests so responses from a previous area cannot update
   // the currently active chatbot.
   const requestVersionRef = useRef(0);
@@ -116,7 +129,12 @@ function ChatWidget({ role = "employee" }) {
     const requestVersion = requestVersionRef.current;
 
     try {
-      await chatbotApi.deleteConversation(conversationId, role);
+      try {
+        await chatbotApi.deleteConversation(conversationId, role);
+      } catch (error) {
+        // 404 means the temporary chat has already expired on the server.
+        if (!error.message?.startsWith("404")) throw error;
+      }
 
       if (!isCurrentRequest(requestVersion)) return;
 
@@ -159,7 +177,7 @@ function ChatWidget({ role = "employee" }) {
     await handleDeleteConversation(activeConversationId);
   };
 
-  // Initialize the chatbot whenever the active area changes.
+  // Initialize the chatbot whenever the active area or login changes.
   useEffect(() => {
     const requestVersion = ++requestVersionRef.current;
 
@@ -233,7 +251,7 @@ function ChatWidget({ role = "employee" }) {
     return () => {
       isMounted = false;
     };
-  }, [role, createWelcomeMessage]);
+  }, [role, loginToken, createWelcomeMessage]);
 
   // Send a message to the backend using the active area.
   const handleSendMessage = async (message) => {
@@ -266,7 +284,16 @@ function ChatWidget({ role = "employee" }) {
         setActiveConversationId(response.conversationId);
       }
 
-      setMessages((previous) => [...previous, response]);
+      // A different ID means the old temporary chat expired and the server
+      // started a new one, so drop the old messages from the screen.
+      const startedOver =
+        activeConversationId &&
+        response.conversationId &&
+        response.conversationId !== activeConversationId;
+
+      setMessages((previous) =>
+        startedOver ? [userMessage, response] : [...previous, response],
+      );
 
       await refreshConversations(requestVersion);
     } catch (error) {

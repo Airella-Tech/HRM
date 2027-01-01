@@ -12,7 +12,7 @@ function ChatHistory({
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex items-center justify-between border-b border-slate-200 bg-white p-3">
         <h3 className="text-sm font-semibold text-slate-800">
-          Previous conversations
+          Chats since you logged in
         </h3>
 
         <button
@@ -33,7 +33,7 @@ function ChatHistory({
               No conversations yet
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Your conversations will appear here.
+              Chats are temporary and are not saved.
             </p>
           </div>
         ) : (

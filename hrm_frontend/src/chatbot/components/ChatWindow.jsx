@@ -96,7 +96,7 @@ function ChatWindow({
 
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold">
-              {showHistory ? "Conversation History" : assistantName}
+              {showHistory ? "Temporary Chats" : assistantName}
             </h2>
           </div>
         </div>

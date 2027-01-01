@@ -5,11 +5,8 @@ import com.airella.hrm.dto.ChatMessageResponse;
 import com.airella.hrm.dto.ConfirmActionRequest;
 import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.entity.AuditLog;
-import com.airella.hrm.entity.ChatMessage;
 import com.airella.hrm.entity.PendingAction;
 import com.airella.hrm.entity.PendingActionStatus;
-import com.airella.hrm.repository.ChatMessageRepository;
-import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.repository.PendingActionRepository;
 import com.airella.hrm.security.UserContext;
 import com.airella.hrm.tools.AuditService;
@@ -36,8 +33,7 @@ public class ConfirmationService {
     private final ToolRegistry toolRegistry;
     private final ToolExecutor toolExecutor;
     private final AuditService auditService;
-    private final ConversationRepository conversationRepository;
-    private final ChatMessageRepository chatMessageRepository;
+    private final ChatSessionStore sessionStore;
     private final ObjectMapper objectMapper;
 
     public ConfirmationService(
@@ -45,16 +41,14 @@ public class ConfirmationService {
             ToolRegistry toolRegistry,
             ToolExecutor toolExecutor,
             AuditService auditService,
-            ConversationRepository conversationRepository,
-            ChatMessageRepository chatMessageRepository,
+            ChatSessionStore sessionStore,
             ObjectMapper objectMapper
     ) {
         this.pendingActionRepository = pendingActionRepository;
         this.toolRegistry = toolRegistry;
         this.toolExecutor = toolExecutor;
         this.auditService = auditService;
-        this.conversationRepository = conversationRepository;
-        this.chatMessageRepository = chatMessageRepository;
+        this.sessionStore = sessionStore;
         this.objectMapper = objectMapper;
     }
 
@@ -204,27 +198,19 @@ public class ConfirmationService {
             UUID conversationId,
             String text
     ) {
-        if (conversationId != null && activeArea != null) {
-            conversationRepository
-                    .findByIdAndUserIdAndUserRole(
-                            conversationId,
-                            user.userId(),
-                            activeArea
-                    )
-                    .ifPresent(conversation -> {
-                        chatMessageRepository.save(
-                                new ChatMessage(
-                                        conversation,
-                                        ConversationHistoryResponse.MessageSender.ASSISTANT,
-                                        ChatResponseType.INFORMATION,
-                                        text
-                                )
-                        );
-
-                        conversation.touch();
-                        conversationRepository.save(conversation);
-                    });
-        }
+        sessionStore.find(user, activeArea, conversationId)
+                .ifPresent(session -> sessionStore.append(
+                        session,
+                        new ConversationHistoryResponse.MessageItem(
+                                UUID.randomUUID(),
+                                ConversationHistoryResponse.MessageSender.ASSISTANT,
+                                ChatResponseType.INFORMATION,
+                                text,
+                                null,
+                                null,
+                                Instant.now()
+                        )
+                ));
 
         return new ChatMessageResponse(
                 conversationId,

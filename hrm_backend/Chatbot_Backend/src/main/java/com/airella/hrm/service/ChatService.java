@@ -7,14 +7,10 @@ import com.airella.hrm.dto.ChatResponseType;
 import com.airella.hrm.dto.ConversationHistoryResponse;
 import com.airella.hrm.dto.ConversationSummaryResponse;
 import com.airella.hrm.dto.SuggestionResponse;
-import com.airella.hrm.entity.ChatMessage;
-import com.airella.hrm.entity.Conversation;
 import com.airella.hrm.exception.ConversationAccessDeniedException;
 import com.airella.hrm.exception.ConversationNotFoundException;
 import com.airella.hrm.exception.GeminiConfigurationException;
 import com.airella.hrm.exception.GeminiServiceException;
-import com.airella.hrm.repository.ChatMessageRepository;
-import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.security.UserContext;
 import com.airella.hrm.tools.HrmTool;
 import com.airella.hrm.tools.HrmToolCallback;
@@ -22,7 +18,6 @@ import com.airella.hrm.tools.ToolExecutor;
 import com.airella.hrm.tools.ToolRegistry;
 import com.airella.hrm.tools.ToolResult;
 import com.airella.hrm.tools.ToolRunLog;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,21 +27,19 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.airella.hrm.security.InputSanitizer;
 import com.airella.hrm.rag.retrieval.DocumentRetrievalService;
 import com.airella.hrm.rag.retrieval.RetrievedChunk;
 import com.airella.hrm.dto.RagSourceReference;
-import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.time.LocalDate;
 import java.time.format.TextStyle;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -57,7 +50,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Common chatbot orchestration and conversation history service.
+ * Common chatbot orchestration and temporary chat session service (chats are not saved to the database).
  * Designed as the shared foundation for future Employee, HR, Recruitment, and Admin assistants.
  */
 @Service
@@ -67,8 +60,7 @@ public class ChatService {
     private static final int CONTEXT_WINDOW_SIZE = 10;
     private static final int MAX_TITLE_LENGTH = 80;
 
-    private final ConversationRepository conversationRepository;
-    private final ChatMessageRepository chatMessageRepository;
+    private final ChatSessionStore sessionStore;
     private final ChatClientConfig chatClientConfig;
     private final ObjectProvider<ChatClient> chatClientProvider;
     private final ObjectMapper objectMapper;
@@ -77,8 +69,7 @@ public class ChatService {
     private final DocumentRetrievalService documentRetrievalService;
 
     public ChatService(
-            ConversationRepository conversationRepository,
-            ChatMessageRepository chatMessageRepository,
+            ChatSessionStore sessionStore,
             ChatClientConfig chatClientConfig,
             ObjectProvider<ChatClient> chatClientProvider,
             ObjectMapper objectMapper,
@@ -86,8 +77,7 @@ public class ChatService {
             ToolExecutor toolExecutor,
             DocumentRetrievalService documentRetrievalService
     ) {
-        this.conversationRepository = conversationRepository;
-        this.chatMessageRepository = chatMessageRepository;
+        this.sessionStore = sessionStore;
         this.chatClientConfig = chatClientConfig;
         this.chatClientProvider = chatClientProvider;
         this.objectMapper = objectMapper;
@@ -104,18 +94,16 @@ public class ChatService {
     ) {
         Long userId = requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-                String promptText = InputSanitizer.clean(request.message());
+        String promptText = InputSanitizer.clean(request.message());
         if (promptText.isEmpty()) {
             throw new IllegalArgumentException("Message must not be empty.");
         }
 
-        boolean isNewConversation = request.conversationId() == null;
-        Conversation conversation = isNewConversation
-                ? new Conversation(userId, userRole, deriveTitle(promptText))
-                : getOwnedConversation(request.conversationId(), userId, userRole);
-        List<Message> contextMessages = isNewConversation
-                ? List.of()
-                : loadContextMessages(conversation.getId(), userId);
+        // An unknown ID (for example one left over from an earlier login) starts a new chat.
+        ChatSessionStore.ChatSession session =
+                sessionStore.find(user, userRole, request.conversationId())
+                        .orElseGet(() -> sessionStore.newSession(user, userRole, deriveTitle(promptText)));
+        List<Message> contextMessages = contextMessages(session);
 
         ToolRunLog runLog = new ToolRunLog();
 
@@ -160,15 +148,8 @@ public class ChatService {
                         ? buildSourceReferences(retrievedChunks, replyText)
                         : List.of();
 
-        if (isNewConversation) {
-            conversation = conversationRepository.save(conversation);
-        } else {
-            conversation.touch();
-            conversationRepository.save(conversation);
-        }
-
-        // Store confirmation messages as information so old buttons
-        // cannot be activated again when conversation history is loaded.
+        // Keep confirmation messages as information so old buttons
+        // cannot be activated again when the chat is reloaded.
         ChatResponseType storedType =
                 responseType == ChatResponseType.CONFIRMATION
                         ? ChatResponseType.INFORMATION
@@ -179,43 +160,32 @@ public class ChatService {
                         ? replyText + " (waiting for your confirmation)"
                         : replyText;
 
-        ChatMessage userMessage = new ChatMessage(
-                conversation,
-                ConversationHistoryResponse.MessageSender.USER,
-                null,
-                promptText
-        );
-
-        ChatMessage assistantMessage = new ChatMessage(
-                conversation,
-                ConversationHistoryResponse.MessageSender.ASSISTANT,
-                storedType,
-                storedText
-        );
-
-        if (tableResult != null) {
-            assistantMessage.setTableJson(
-                    serializeTable(tableResult.table())
-            );
-
-            if (tableResult.link() != null) {
-                assistantMessage.setLinkLabel(tableResult.link().label());
-                assistantMessage.setLinkPath(tableResult.link().path());
-            }
-        }
-
-        if (pendingActionId != null) {
-            assistantMessage.setPendingActionId(pendingActionId);
-        }
-
-        assistantMessage.setSourcesJson(serializeSources(sources));
-
-        chatMessageRepository.saveAll(
-                List.of(userMessage, assistantMessage)
+        sessionStore.append(
+                session,
+                new ConversationHistoryResponse.MessageItem(
+                        UUID.randomUUID(),
+                        ConversationHistoryResponse.MessageSender.USER,
+                        null,
+                        promptText,
+                        null,
+                        null,
+                        Instant.now()
+                ),
+                new ConversationHistoryResponse.MessageItem(
+                        UUID.randomUUID(),
+                        ConversationHistoryResponse.MessageSender.ASSISTANT,
+                        storedType,
+                        storedText,
+                        tableResult != null ? tableResult.table() : null,
+                        tableResult != null ? tableResult.link() : null,
+                        pendingActionId,
+                        Instant.now(),
+                        sources.isEmpty() ? null : sources
+                )
         );
 
         return new ChatMessageResponse(
-                conversation.getId(),
+                session.id(),
                 responseType,
                 replyText,
                 tableResult != null ? tableResult.table() : null,
@@ -226,57 +196,46 @@ public class ChatService {
         );
     }
 
-    @Transactional(readOnly = true)
     public List<ConversationSummaryResponse> getConversations(
             UserContext user,
             String activeArea
     ) {
-        Long userId = requireUserId(user);
+        requireUserId(user);
         String userRole = requireActiveArea(activeArea);
 
-        return conversationRepository
-                .findAllByUserIdAndUserRoleOrderByUpdatedAtDesc(userId, userRole)
+        return sessionStore.list(user, userRole)
                 .stream()
                 .map(c -> new ConversationSummaryResponse(
-                        c.getId(),
-                        c.getTitle(),
-                        c.getCreatedAt(),
-                        c.getUpdatedAt()
+                        c.id(),
+                        c.title(),
+                        c.createdAt(),
+                        c.updatedAt()
                 ))
                 .toList();
     }
 
-    @Transactional(readOnly = true)
     public ConversationHistoryResponse getConversationHistory(
             UserContext user,
             String activeArea,
             UUID conversationId
     ) {
-        Long userId = requireUserId(user);
+        requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-        Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
-
-        List<ConversationHistoryResponse.MessageItem> items = chatMessageRepository
-                .findByConversationIdAndConversationUserIdOrderByCreatedAtAsc(conversation.getId(), userId)
-                .stream()
-                .map(this::toMessageItem)
-                .toList();
+        ChatSessionStore.ChatSession session = getOwnedSession(user, userRole, conversationId);
 
         return new ConversationHistoryResponse(
-                conversation.getId(),
-                conversation.getTitle(),
-                conversation.getCreatedAt(),
-                conversation.getUpdatedAt(),
-                items
+                session.id(),
+                session.title(),
+                session.createdAt(),
+                session.updatedAt(),
+                session.messages()
         );
     }
 
-    @Transactional
     public void deleteConversation(UserContext user, String activeArea, UUID conversationId) {
-        Long userId = requireUserId(user);
+        requireUserId(user);
         String userRole = requireActiveArea(activeArea);
-        Conversation conversation = getOwnedConversation(conversationId, userId, userRole);
-        conversationRepository.delete(conversation);
+        sessionStore.delete(getOwnedSession(user, userRole, conversationId));
     }
 
     public SuggestionResponse getSuggestions(UserContext user) {
@@ -332,35 +291,26 @@ public class ChatService {
         return area;
     }
 
-    private Conversation getOwnedConversation(
-            UUID conversationId,
-            Long userId,
-            String userRole
+    private ChatSessionStore.ChatSession getOwnedSession(
+            UserContext user,
+            String userRole,
+            UUID conversationId
     ) {
-        return conversationRepository
-                .findByIdAndUserIdAndUserRole(conversationId, userId, userRole)
+        return sessionStore.find(user, userRole, conversationId)
                 .orElseThrow(() -> new ConversationNotFoundException(conversationId));
     }
 
-    private List<Message> loadContextMessages(UUID conversationId, Long userId) {
-        List<ChatMessage> recentDesc = chatMessageRepository
-                .findByConversationIdAndConversationUserIdOrderByCreatedAtDesc(
-                        conversationId,
-                        userId,
-                        PageRequest.of(0, CONTEXT_WINDOW_SIZE)
-                );
-        if (recentDesc.isEmpty()) {
-            return List.of();
-        }
-        List<ChatMessage> chronological = new ArrayList<>(recentDesc);
-        Collections.reverse(chronological);
+    private List<Message> contextMessages(ChatSessionStore.ChatSession session) {
+        List<ConversationHistoryResponse.MessageItem> all = session.messages();
+        List<ConversationHistoryResponse.MessageItem> recent =
+                all.subList(Math.max(0, all.size() - CONTEXT_WINDOW_SIZE), all.size());
 
-        List<Message> context = new ArrayList<>(chronological.size());
-        for (ChatMessage msg : chronological) {
-            if (msg.getSender() == ConversationHistoryResponse.MessageSender.USER) {
-                context.add(new UserMessage(msg.getContent()));
+        List<Message> context = new ArrayList<>(recent.size());
+        for (ConversationHistoryResponse.MessageItem msg : recent) {
+            if (msg.sender() == ConversationHistoryResponse.MessageSender.USER) {
+                context.add(new UserMessage(msg.text()));
             } else {
-                context.add(new AssistantMessage(msg.getContent()));
+                context.add(new AssistantMessage(msg.text()));
             }
         }
         return context;
@@ -571,78 +521,6 @@ public class ChatService {
     }
 
 
-
-    private String serializeTable(ToolResult.TableData table) {
-        if (table == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(table);
-        } catch (JsonProcessingException ex) {
-            log.warn("Could not serialize table for storage", ex);
-            return null;
-        }
-    }
-
-    private String serializeSources(List<RagSourceReference> sources) {
-        if (sources == null || sources.isEmpty()) {
-            return null;
-        }
-
-        try {
-            return objectMapper.writeValueAsString(sources);
-        } catch (JsonProcessingException ex) {
-            log.warn("Could not serialize source references for storage", ex);
-            return null;
-        }
-    }
-
-    private List<RagSourceReference> deserializeSources(String sourcesJson) {
-        if (sourcesJson == null || sourcesJson.isBlank()) {
-            return null;
-        }
-
-        try {
-            return objectMapper.readValue(
-                    sourcesJson,
-                    new TypeReference<List<RagSourceReference>>() {}
-            );
-        } catch (JsonProcessingException ex) {
-            log.warn("Could not deserialize stored source references for message", ex);
-            return null;
-        }
-    }
-
-    private ConversationHistoryResponse.MessageItem toMessageItem(ChatMessage msg) {
-        ToolResult.TableData table = deserializeTable(msg.getTableJson());
-        ToolResult.Link link = (msg.getLinkLabel() != null && msg.getLinkPath() != null)
-                ? new ToolResult.Link(msg.getLinkLabel(), msg.getLinkPath())
-                : null;
-
-        return new ConversationHistoryResponse.MessageItem(
-                msg.getId(),
-                msg.getSender(),
-                msg.getResponseType(),
-                msg.getContent(),
-                table,
-                link,
-                msg.getPendingActionId(),
-                msg.getCreatedAt(),
-                deserializeSources(msg.getSourcesJson())
-        );
-    }
-
-    private ToolResult.TableData deserializeTable(String tableJson) {
-        if (tableJson == null || tableJson.isBlank()) {
-            return null;
-        }
-        try {
-            return objectMapper.readValue(tableJson, ToolResult.TableData.class);
-        } catch (JsonProcessingException ex) {
-            log.warn("Could not deserialize stored table metadata for message", ex);
-            return null;
-        }
-    }
 
     private String deriveTitle(String promptText) {
         String normalized = promptText.replaceAll("\\s+", " ").trim();

@@ -6,8 +6,6 @@ import com.airella.hrm.dto.ConfirmActionRequest;
 import com.airella.hrm.entity.AuditLog;
 import com.airella.hrm.entity.PendingAction;
 import com.airella.hrm.entity.PendingActionStatus;
-import com.airella.hrm.repository.ChatMessageRepository;
-import com.airella.hrm.repository.ConversationRepository;
 import com.airella.hrm.repository.PendingActionRepository;
 import com.airella.hrm.security.UserContext;
 import com.airella.hrm.tools.AuditService;
@@ -40,15 +38,14 @@ class ConfirmationServiceTest {
     @Mock private ToolRegistry toolRegistry;
     @Mock private ToolExecutor toolExecutor;
     @Mock private AuditService auditService;
-    @Mock private ConversationRepository conversationRepository;
-    @Mock private ChatMessageRepository chatMessageRepository;
+    @Mock private ChatSessionStore sessionStore;
 
     private final UserContext hr = new UserContext("jwt", 2L, "hr@test.com", "HR_MANAGER");
     private final UUID pendingId = UUID.randomUUID();
 
     private ConfirmationService service() {
         return new ConfirmationService(pendingActionRepository, toolRegistry, toolExecutor,
-                auditService, conversationRepository, chatMessageRepository, new ObjectMapper());
+                auditService, sessionStore, new ObjectMapper());
     }
 
     private PendingAction pending(Instant expiresAt) {
